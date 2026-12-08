@@ -1,0 +1,13 @@
+<resources>
+    <color name="aaz_page">#F4F7FB</color>
+    <color name="aaz_surface">#FFFFFF</color>
+    <color name="aaz_ink">#1E2D40</color>
+    <color name="aaz_muted">#5B6B7E</color>
+    <color name="aaz_primary">#285B8F</color>
+    <color name="aaz_green_bg">#D9F5DF</color>
+    <color name="aaz_green_fg">#174D2B</color>
+    <color name="aaz_amber_bg">#FFF0C9</color>
+    <color name="aaz_amber_fg">#674700</color>
+    <color name="aaz_red_bg">#FFE2E2</color>
+    <color name="aaz_red_fg">#751D1D</color>
+</resources>

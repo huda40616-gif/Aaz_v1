@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Agentic AI Zero</string>
+    <string name="dashboard_title">Agentic AI Zero</string>
+    <string name="dashboard_subtitle">Runtime status dashboard</string>
+    <string name="read_only_badge">READ-ONLY</string>
+    <string name="refresh">Refresh</string>
+    <string name="source_runtime">RUNTIME · AUTHENTICATED IPC</string>
+    <string name="source_mock">MOCK · RUNTIME DISCONNECTED</string>
+    <string name="runtime_not_connected">Runtime belum terhubung. Menampilkan snapshot mock.</string>
+    <string name="no_active_tasks">Tidak ada task aktif.</string>
+    <string name="runtime_disconnected">DISCONNECTED</string>
+</resources>

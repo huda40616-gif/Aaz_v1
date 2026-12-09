@@ -1,0 +1,46 @@
+# Credentials and secrets
+.env
+.env.*
+*secret*
+*credential*
+*token*
+*api-key*
+*apikey*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+
+# OpenCode configuration may contain API keys
+opencode.json*
+
+# Model files
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
+
+# Dependencies and caches
+node_modules/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.cache/
+
+# Build artifacts
+dist/
+build/
+
+# Runtime data
+logs/
+data/
+workspace/
+backups/
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db

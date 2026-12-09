@@ -1,0 +1,10 @@
+[project]
+name = "agentic-ai-zero"
+version = "0.1.0"
+description = "A lightweight, security-first agentic AI runtime"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+agentic-ai = "runtime.cli:main"

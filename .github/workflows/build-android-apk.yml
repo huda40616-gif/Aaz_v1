@@ -1,0 +1,151 @@
+name: Build AAZ Android APK
+
+on:
+  push:
+    paths:
+      - "android-app/**"
+      - "runtime/android_snapshot_ipc.py"
+      - "runtime/agent_runtime.py"
+      - "runtime/cli.py"
+      - "scripts/build_android_termux.sh"
+      - "docs/android-runtime-ipc.md"
+      - "docs/examples/android-runtime-snapshot-v1.json"
+      - "tests/test_android_app_scaffold.py"
+      - "tests/test_android_snapshot_ipc.py"
+      - "tests/test_android_ipc_cli.py"
+      - ".github/workflows/build-android-apk.yml"
+  pull_request:
+    paths:
+      - "android-app/**"
+      - "runtime/android_snapshot_ipc.py"
+      - "runtime/agent_runtime.py"
+      - "runtime/cli.py"
+      - "scripts/build_android_termux.sh"
+      - "docs/android-runtime-ipc.md"
+      - "docs/examples/android-runtime-snapshot-v1.json"
+      - "tests/test_android_app_scaffold.py"
+      - "tests/test_android_snapshot_ipc.py"
+      - "tests/test_android_ipc_cli.py"
+      - ".github/workflows/build-android-apk.yml"
+  workflow_dispatch:
+    inputs:
+      runtime_uid:
+        description: "Owner-verified Runtime peer UID (Termux UID); blank builds MOCK-only APK"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  assemble-debug:
+    name: Static checks and debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 9.9.3
+        uses: gradle/actions/setup-gradle@v6.4.1
+        with:
+          gradle-version: "9.9.3"
+          cache-disabled: true
+          dependency-graph: disabled
+
+      - name: Locate Android SDK and sdkmanager
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" || ! -d "$SDK_ROOT/cmdline-tools" ]]; then
+            SDK_ROOT="/usr/local/lib/android/sdk"
+          fi
+          if [[ ! -d "$SDK_ROOT/cmdline-tools" ]]; then
+            echo "::error::Android SDK cmdline-tools directory not found."
+            exit 1
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -perm /111 -print 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [[ -z "$SDKMANAGER" || ! -x "$SDKMANAGER" ]]; then
+            echo "::error::Executable sdkmanager not found under $SDK_ROOT/cmdline-tools."
+            exit 1
+          fi
+
+          SDKMANAGER_DIR="${SDKMANAGER%/*}"
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$SDK_ROOT" "$SDK_ROOT" >> "$GITHUB_ENV"
+          printf '%s\n%s\n' "$SDKMANAGER_DIR" "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "Android SDK root resolved; sdkmanager directory added to PATH."
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+          sdkmanager_status=${PIPESTATUS[1]}
+          set -e
+          if [[ "$sdkmanager_status" -ne 0 ]]; then
+            echo "::error::sdkmanager --licenses failed with status $sdkmanager_status."
+            exit "$sdkmanager_status"
+          fi
+
+      - name: Install Android SDK platform packages on runner
+        run: sdkmanager --sdk_root="$ANDROID_HOME" --install "platforms;android-35" "build-tools;36.0.0" "platform-tools"
+
+      - name: Run Android scaffold checks
+        run: python3 tests/test_android_app_scaffold.py
+
+      - name: Run Runtime IPC protocol tests
+        run: python3 tests/test_android_snapshot_ipc.py
+
+      - name: Run manual IPC CLI tests
+        run: python3 tests/test_android_ipc_cli.py
+
+      - name: Assemble debug APK
+        working-directory: android-app
+        env:
+          AAZ_RUNTIME_UID: ${{ github.event.inputs.runtime_uid }}
+        run: |
+          if [ -z "${AAZ_RUNTIME_UID:-}" ]; then
+            gradle --no-daemon :app:assembleDebug
+          else
+            case "$AAZ_RUNTIME_UID" in
+              *[!0-9]*)
+                echo "runtime_uid must contain ASCII decimal digits only"
+                exit 1
+                ;;
+            esac
+            if [ "${#AAZ_RUNTIME_UID}" -gt 10 ]; then
+              echo "runtime_uid is outside the supported range"
+              exit 1
+            fi
+            runtime_uid=$((10#$AAZ_RUNTIME_UID))
+            if [ "$runtime_uid" -le 0 ] || [ "$runtime_uid" -gt 2147483647 ]; then
+              echo "runtime_uid is outside the supported range"
+              exit 1
+            fi
+            gradle --no-daemon "-PaazRuntimeUid=$runtime_uid" :app:assembleDebug
+          fi
+
+      - name: Upload installable debug APK
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aaz-android-debug-apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

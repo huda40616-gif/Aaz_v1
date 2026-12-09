@@ -268,9 +268,10 @@ class AndroidAppScaffoldTests(unittest.TestCase):
         for required in (
             "python3 tests/test_android_app_scaffold.py",
             "python3 tests/test_android_ipc_cli.py",
-            "setup-java@v4",
+            "setup-java@v5",
             'java-version: "17"',
             "persist-credentials: false",
+            "cache-disabled: true",
             "dependency-graph: disabled",
             'gradle-version: "9.9.3"',
             "cmdline-tools/latest/bin/sdkmanager",
@@ -285,7 +286,7 @@ class AndroidAppScaffoldTests(unittest.TestCase):
             'platform-tools"',
             "scripts/build_android_termux.sh",
             "gradle --no-daemon :app:assembleDebug",
-            "actions/upload-artifact@v4",
+            "actions/upload-artifact@v7.0.2",
             "app-debug.apk",
             "contents: read",
             "runtime_uid:",
@@ -293,7 +294,15 @@ class AndroidAppScaffoldTests(unittest.TestCase):
             "peer UID",
         ):
             self.assertIn(required, workflow)
-        self.assertNotIn("cache-provider: basic", workflow)
+        for deprecated in (
+            "actions/checkout@v4",
+            "actions/setup-java@v4",
+            "gradle/actions/setup-gradle@v4",
+            "actions/upload-artifact@v4",
+            "cache-provider: basic",
+            "node-version: 20",
+        ):
+            self.assertNotIn(deprecated, workflow)
         self.assertNotRegex(workflow, r"(?m)^\s*contents:\s*write\s*$")
 
     def test_device_diagnostics_are_documented_as_manual_and_safe(self):

@@ -736,6 +736,77 @@ def _handle_result(
         print("\nAgent > Proses gagal:", result.error or result.status)
 
 
+
+_LAST_PASTE_TEXT: str | None = None
+_PENDING_PASTE_PLANS: dict[str, object] = {}
+_PASTE_APPROVAL_DIGESTS: dict[str, str] = {}
+
+
+def _resolve_paste_patch_deps(loop: AgentLoop) -> tuple[object, object, object]:
+    from security.approval import ApprovalManager
+    from security.path_guard import WorkspaceGuard
+    from runtime.paste_patch import ApprovalManagerAdapter
+
+    runtime_obj = getattr(loop, "runtime", None)
+    workspace = getattr(runtime_obj, "workspace", None)
+    if workspace is None:
+        workspace = load_settings().workspace
+    guard = WorkspaceGuard(workspace)
+
+    manager = getattr(runtime_obj, "approvals", None)
+    if manager is None:
+        manager = ApprovalManager()
+    adapter = ApprovalManagerAdapter(manager, _PASTE_APPROVAL_DIGESTS)
+    return guard, manager, adapter
+
+
+def _handle_preview_paste(loop: AgentLoop, paste_text: str | None) -> str:
+    from runtime.paste_patch import PatchError, build_plan, parse_unified_diff
+
+    if not paste_text or not paste_text.strip():
+        return "DITOLAK: belum ada hasil /paste yang tersimpan di sesi ini."
+
+    try:
+        guard, _, adapter = _resolve_paste_patch_deps(loop)
+        patches = parse_unified_diff(paste_text)
+        plan = build_plan(patches, guard)
+        approval_id = adapter.request_for_plan(plan)
+    except PatchError as exc:
+        return f"DITOLAK: {exc}"
+    except Exception as exc:
+        return f"DITOLAK: gagal menyiapkan preview ({type(exc).__name__}: {exc})"
+
+    _PENDING_PASTE_PLANS[approval_id] = plan
+    return (
+        f"{plan.summary()}\n"
+        f"Approval id: {approval_id}\n"
+        f"Setujui di /approvals lalu jalankan: /apply-paste {approval_id}"
+    )
+
+
+def _handle_apply_paste(loop: AgentLoop, raw_args: str) -> str:
+    from runtime.paste_patch import PatchError, apply_plan
+
+    approval_id = raw_args.strip()
+    if not approval_id:
+        return "DITOLAK: format perintah harus '/apply-paste <approval_id>'."
+
+    plan = _PENDING_PASTE_PLANS.pop(approval_id, None)
+    if plan is None:
+        return f"DITOLAK: tidak ada preview patch tersimpan untuk id '{approval_id}'."
+
+    try:
+        guard, _, adapter = _resolve_paste_patch_deps(loop)
+        apply_plan(plan, guard, adapter, approval_id)
+    except PatchError as exc:
+        return f"DITOLAK: {exc}"
+    except Exception as exc:
+        return f"DITOLAK: gagal menerapkan patch ({type(exc).__name__}: {exc})"
+
+    _PASTE_APPROVAL_DIGESTS.pop(approval_id, None)
+    return f"Berhasil menerapkan {len(plan.files)} berkas."
+
+
 def run_chatbot(
     loop: AgentLoop | None = None,
     input_fn: Callable[[str], str] = input,
@@ -753,6 +824,7 @@ def run_chatbot(
         )
 
     session_id: str | None = None
+    global _LAST_PASTE_TEXT
     chat_session: ChatSession | None = None
 
     def get_orchestrator() -> MultiAgentOrchestrator:
@@ -916,6 +988,15 @@ def run_chatbot(
                 print("Agent > Kesalahan multi-agent:", type(exc).__name__)
             continue
 
+        if command == "/preview-paste":
+            print("Agent >", _handle_preview_paste(loop, _LAST_PASTE_TEXT))
+            continue
+
+        if command == "/apply-paste" or command.startswith("/apply-paste "):
+            arg = prompt[len("/apply-paste"):] if len(prompt) >= len("/apply-paste") else ""
+            print("Agent >", _handle_apply_paste(loop, arg))
+            continue
+
         if command == "/paste":
             prompt = _read_paste(input_fn)
             if prompt is None:
@@ -923,6 +1004,7 @@ def run_chatbot(
                 break
             if not prompt.strip():
                 continue
+            _LAST_PASTE_TEXT = prompt
             # F-01: route to ChatSession (Jalur A: Natural Language)
             # - Blank lines preserved naturally by join("\n")
             # - "/help" inside paste treated as plain text

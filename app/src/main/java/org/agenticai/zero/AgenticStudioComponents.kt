@@ -1,0 +1,831 @@
+package org.agenticai.zero
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
+import org.agenticai.zero.ui.theme.StudioBlueBright
+import org.agenticai.zero.ui.theme.StudioBlueGlow
+import org.agenticai.zero.ui.theme.StudioBlueMain
+import org.agenticai.zero.ui.theme.StudioDangerBg
+import org.agenticai.zero.ui.theme.StudioDangerBorder
+import org.agenticai.zero.ui.theme.StudioDangerSoft
+import org.agenticai.zero.ui.theme.StudioPanelBg
+import org.agenticai.zero.ui.theme.StudioPanelBorder
+import org.agenticai.zero.ui.theme.StudioPanelBorderStrong
+import org.agenticai.zero.ui.theme.StudioPanelElevated
+import org.agenticai.zero.ui.theme.StudioTextPrimary
+import org.agenticai.zero.ui.theme.StudioTextSecondary
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StudioHeaderPanel(
+    state: AgenticStudioUiState,
+    onSwitchMode: (StudioMode) -> Unit
+) {
+    val statusTextColor = when (state.headerBadgeKind) {
+        HeaderBadgeKind.RUNNING -> StudioTextPrimary
+        HeaderBadgeKind.ERROR, HeaderBadgeKind.ABORTED -> StudioDangerSoft
+        else -> StudioBlueBright
+    }
+    val statusBg = when (state.headerBadgeKind) {
+        HeaderBadgeKind.RUNNING -> StudioBlueMain.copy(alpha = 0.26f)
+        HeaderBadgeKind.ERROR, HeaderBadgeKind.ABORTED -> StudioDangerBg
+        else -> StudioBlueMain.copy(alpha = 0.12f)
+    }
+    val statusBorder = when (state.headerBadgeKind) {
+        HeaderBadgeKind.RUNNING -> StudioBlueBright
+        HeaderBadgeKind.ERROR, HeaderBadgeKind.ABORTED -> StudioDangerBorder
+        else -> StudioBlueBright.copy(alpha = 0.28f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioPanelBg)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(StudioBlueBright, StudioBlueMain.copy(alpha = 0.45f), Color.Transparent)
+                        ),
+                        radius = size.minDimension / 2f
+                    )
+                    drawCircle(color = StudioBlueBright, radius = 4.5.dp.toPx())
+                }
+                Text(
+                    text = stringResource(R.string.app_name),
+                    color = StudioTextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(statusBg)
+                        .border(1.dp, statusBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = state.headerStatusText,
+                        color = statusTextColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.testTag("header_status_pill")
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioPanelElevated)
+                    .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StudioMode.entries.forEach { targetMode ->
+                    val selected = state.mode == targetMode
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) StudioBlueMain else Color.Transparent)
+                            .clickable { onSwitchMode(targetMode) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .testTag("mode_${targetMode.wireValue}_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = targetMode.label,
+                            color = if (selected) StudioTextPrimary else StudioTextSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+
+        val feedback = state.headerFeedback
+        if (!feedback.isNullOrBlank()) {
+            Text(
+                text = feedback,
+                color = if (state.headerFeedbackIsError) StudioDangerSoft else StudioBlueBright,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.testTag("header_feedback_text")
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioPermissionBanner(
+    bridgeDirPath: String,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StudioDangerBg)
+            .border(1.dp, StudioDangerBorder, RoundedCornerShape(12.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Izin akses penyimpanan diperlukan untuk membaca/menulis $bridgeDirPath.",
+            color = StudioDangerSoft,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        OutlinedButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("open_permission_settings_button"),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, StudioDangerBorder),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioDangerSoft),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.action_open_permission),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioAgentsPanel(
+    state: AgenticStudioUiState,
+    maxPanelHeight: Dp,
+    onToggleActive: (String) -> Unit,
+    onNewAgentNameChange: (String) -> Unit,
+    onNewAgentRoleChange: (String) -> Unit,
+    onAddAgent: () -> Unit,
+    onDeleteAgent: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isZero = state.mode == StudioMode.ZERO
+    val scrollState = rememberScrollState()
+
+    Column(
+        modifier = modifier
+            .heightIn(max = maxPanelHeight)
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioPanelBg)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.section_agents),
+            color = StudioTextPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        if (isZero) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioBlueMain.copy(alpha = 0.08f))
+                    .border(1.dp, StudioBlueBright.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "Mode Zero agent aktif: agen tidak dipakai. Tujuan akan dikirim langsung ke bridge tanpa agen perantara.",
+                    color = StudioTextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    modifier = Modifier.testTag("zero_mode_notice")
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .alpha(if (isZero) 0.45f else 1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val nowMs = if (state.isRunning) System.currentTimeMillis() else 0L
+            state.agents.forEach { agent ->
+                AgentItemCard(
+                    agent = agent,
+                    liveElapsedMs = if (agent.status == AgentStatus.BEKERJA && nowMs > 0L) {
+                        agent.currentElapsedMs(nowMs)
+                    } else {
+                        agent.elapsedMs
+                    },
+                    isRunning = state.isRunning,
+                    isZeroMode = isZero,
+                    onToggleActive = { onToggleActive(agent.id) },
+                    onDelete = { onDeleteAgent(agent.id) }
+                )
+            }
+
+            if (!isZero) {
+                AddAgentFormCard(
+                    nameValue = state.newAgentNameInput,
+                    roleValue = state.newAgentRoleInput,
+                    enabled = !state.isRunning,
+                    onNameChange = onNewAgentNameChange,
+                    onRoleChange = onNewAgentRoleChange,
+                    onSubmit = onAddAgent
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentItemCard(
+    agent: AgentProfile,
+    liveElapsedMs: Long,
+    isRunning: Boolean,
+    isZeroMode: Boolean,
+    onToggleActive: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isWorking = agent.status == AgentStatus.BEKERJA
+    val isDimmed = !agent.active || agent.status == AgentStatus.NONAKTIF
+    val borderColor by animateColorAsState(
+        targetValue = if (isWorking) StudioBlueBright else StudioPanelBorder,
+        label = "agentBorder"
+    )
+    val statusColor = when (agent.status) {
+        AgentStatus.BEKERJA -> StudioBlueBright
+        AgentStatus.SELESAI -> StudioTextPrimary
+        AgentStatus.GAGAL -> StudioDangerSoft
+        else -> StudioTextSecondary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isDimmed) 0.48f else 1f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isWorking) StudioPanelElevated else StudioPanelElevated)
+            .border(if (isWorking) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = agent.name,
+                color = if (isDimmed) StudioTextSecondary else StudioTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = StudioDefaults.formatSecondsMs(liveElapsedMs),
+                color = if (isDimmed) StudioTextSecondary else StudioBlueBright,
+                fontSize = 12.sp,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        Text(
+            text = "Status: ${agent.status.label}",
+            color = statusColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+
+        Text(
+            text = agent.role,
+            color = StudioTextSecondary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Normal,
+            lineHeight = 18.sp
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable(enabled = !isRunning && !isZeroMode) { onToggleActive() }
+            ) {
+                Checkbox(
+                    checked = agent.active,
+                    onCheckedChange = { onToggleActive() },
+                    enabled = !isRunning && !isZeroMode,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = StudioBlueMain,
+                        uncheckedColor = StudioTextSecondary,
+                        checkmarkColor = StudioTextPrimary
+                    ),
+                    modifier = Modifier.testTag("agent_active_checkbox_${agent.id}")
+                )
+                Text(
+                    text = "Aktif",
+                    color = if (isDimmed) StudioTextSecondary else StudioTextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            if (!agent.builtin) {
+                OutlinedButton(
+                    onClick = onDelete,
+                    enabled = !isRunning,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("delete_agent_${agent.id}"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, StudioDangerBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioDangerSoft),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_delete_agent),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddAgentFormCard(
+    nameValue: String,
+    roleValue: String,
+    enabled: Boolean,
+    onNameChange: (String) -> Unit,
+    onRoleChange: (String) -> Unit,
+    onSubmit: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StudioPanelElevated)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.action_add_agent),
+            color = StudioBlueBright,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        StudioCompactField(
+            value = nameValue,
+            onValueChange = onNameChange,
+            placeholder = "Nama agen (contoh: Penganalisis)",
+            enabled = enabled,
+            tag = "new_agent_name_input"
+        )
+        StudioCompactField(
+            value = roleValue,
+            onValueChange = onRoleChange,
+            placeholder = "Peran satu kalimat",
+            enabled = enabled,
+            tag = "new_agent_role_input"
+        )
+        OutlinedButton(
+            onClick = onSubmit,
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .testTag("add_agent_submit_button"),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, StudioPanelBorderStrong),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioBlueBright)
+        ) {
+            Text(
+                text = stringResource(R.string.action_add_agent),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioCompactField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+    tag: String
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = TextStyle(color = StudioTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Normal),
+        cursorBrush = SolidColor(StudioBlueBright),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioPanelBg)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+            .testTag(tag),
+        decorationBox = { inner ->
+            if (value.isEmpty()) {
+                Text(text = placeholder, color = StudioTextSecondary, fontSize = 13.sp)
+            }
+            inner()
+        }
+    )
+}
+
+@Composable
+fun StudioLogsPanel(
+    state: AgenticStudioUiState,
+    maxScrollHeight: Dp,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val logScrollState = rememberScrollState()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioPanelBg)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.section_logs),
+                color = StudioTextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = StudioDefaults.formatSecondsMs(state.totalElapsedMs),
+                color = StudioBlueBright,
+                fontSize = 13.sp,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.testTag("total_timer_label")
+            )
+            IconButton(
+                onClick = onRefresh,
+                enabled = !state.isRefreshing,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("refresh_bridge_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = stringResource(R.string.action_refresh),
+                    tint = StudioBlueBright,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 120.dp, max = maxScrollHeight)
+        ) {
+            if (state.logs.isEmpty()) {
+                Text(
+                    text = "Belum ada log kerja. Masukkan tujuan di bawah lalu tekan Jalankan.",
+                    color = StudioTextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(logScrollState),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    state.logs.forEachIndexed { idx, entry ->
+                        TimelineLogRow(
+                            entry = entry,
+                            isLast = idx == state.logs.lastIndex
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimelineLogRow(
+    entry: TimelineLogEntry,
+    isLast: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                if (!isLast) {
+                    val lineX = 9.dp.toPx()
+                    drawLine(
+                        color = StudioBlueMain.copy(alpha = 0.45f),
+                        start = Offset(lineX, 16.dp.toPx()),
+                        end = Offset(lineX, size.height + 10.dp.toPx()),
+                        strokeWidth = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
+                    )
+                }
+            },
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .width(18.dp)
+                .padding(top = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(14.dp)) {
+                if (entry.isError) {
+                    drawCircle(color = StudioDangerSoft, radius = 5.dp.toPx())
+                } else {
+                    drawCircle(color = StudioBlueMain.copy(alpha = 0.35f), radius = 7.dp.toPx())
+                    drawCircle(color = StudioBlueMain, radius = 5.dp.toPx())
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (entry.isError) StudioDangerBg else StudioPanelElevated)
+                .border(
+                    1.dp,
+                    if (entry.isError) StudioDangerBorder else StudioPanelBorder,
+                    RoundedCornerShape(12.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = entry.timeLabel,
+                    color = StudioTextSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = entry.agentLabel,
+                    color = if (entry.isError) StudioDangerSoft else StudioBlueBright,
+                    fontSize = 11.sp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Text(
+                text = entry.message,
+                color = StudioTextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Normal,
+                lineHeight = 18.sp
+            )
+        }
+    }
+}
+
+@Composable
+fun StudioResultPanel(
+    state: AgenticStudioUiState,
+    maxScrollHeight: Dp,
+    onCopyResult: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val resultScrollState = rememberScrollState()
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioPanelBg)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.section_result),
+                color = StudioTextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            val copyFeedback = state.copyFeedback
+            if (!copyFeedback.isNullOrBlank()) {
+                Text(
+                    text = copyFeedback,
+                    color = if (state.copyFeedbackIsError) StudioDangerSoft else StudioBlueBright,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    val text = state.resultText
+                    if (text.isBlank()) {
+                        onCopyResult(false)
+                    } else {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                        onCopyResult(true)
+                    }
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("copy_result_button"),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, StudioPanelBorderStrong),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioBlueBright),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.action_copy_result),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        if (state.stepChips.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.stepChips.forEach { chip ->
+                    Column(
+                        modifier = Modifier
+                            .widthIn(min = 180.dp, max = 260.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(StudioPanelElevated)
+                            .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Langkah ${chip.stepIndex} - ${chip.agentName} (${StudioDefaults.formatSecondsMs(chip.durationMs)})",
+                            color = StudioBlueBright,
+                            fontSize = 11.sp,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = chip.output,
+                            color = StudioTextPrimary,
+                            fontSize = 12.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 110.dp, max = maxScrollHeight)
+                .clip(RoundedCornerShape(12.dp))
+                .background(StudioPanelElevated)
+                .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+                .padding(12.dp)
+                .verticalScroll(resultScrollState)
+        ) {
+            if (state.resultText.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = state.resultText,
+                        color = StudioTextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Normal,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.testTag("result_output_text")
+                    )
+                }
+            } else {
+                Text(
+                    text = "Belum ada hasil. Masukkan tujuan di bawah lalu tekan Jalankan.",
+                    color = StudioTextSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+        }
+    }
+}

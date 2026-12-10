@@ -81,6 +81,10 @@ class BridgeConfig:
         return self.ipc_dir / "response.md"
 
     @property
+    def cancel_flag_file(self) -> Path:
+        return self.ipc_dir / "cancel.flag"
+
+    @property
     def processed_dir(self) -> Path:
         return self.ipc_dir / "processed"
 
@@ -334,7 +338,89 @@ class BridgeIpcStore:
 # Pengaturan Profil Agen (`agents/<role>/opencode.json`)
 # ---------------------------------------------------------------------------
 
-AGENT_ROLES = ("zero", "planner", "executor", "reviewer")
+AGENT_ROLES = ("zero", "planner", "researcher", "writer", "critic", "executor", "reviewer")
+
+DEFAULT_STUDIO_AGENTS: Tuple[Dict[str, Any], ...] = (
+    {
+        "id": "builtin-perencana",
+        "name": "Perencana",
+        "role": "Memecah tujuan utama menjadi langkah kerja terstruktur maksimal lima langkah.",
+        "active": True,
+    },
+    {
+        "id": "builtin-peneliti",
+        "name": "Peneliti",
+        "role": "Mengumpulkan fakta, konteks penting, dan sudut pandang relevan untuk tugas.",
+        "active": True,
+    },
+    {
+        "id": "builtin-penulis",
+        "name": "Penulis",
+        "role": "Menyusun draf jawaban yang jelas, runtut, dan mudah dipahami.",
+        "active": True,
+    },
+    {
+        "id": "builtin-pengkritik",
+        "name": "Pengkritik",
+        "role": "Memeriksa akurasi, kelengkapan, dan potensi kelemahan lalu menyempurnakan hasil.",
+        "active": True,
+    },
+)
+
+_ROLE_DIR_MAP = {
+    "perencana": "planner",
+    "planner": "planner",
+    "peneliti": "researcher",
+    "researcher": "researcher",
+    "penulis": "writer",
+    "writer": "writer",
+    "pengkritik": "critic",
+    "critic": "critic",
+    "executor": "executor",
+    "reviewer": "reviewer",
+    "zero": "zero",
+}
+
+
+def resolve_opencode_role_dir(agent_name: str) -> str:
+    lower = agent_name.strip().lower()
+    if lower in _ROLE_DIR_MAP:
+        return _ROLE_DIR_MAP[lower]
+    slug = re.sub(r"[^a-z0-9_-]+", "_", lower).strip("_")
+    return slug or "executor"
+
+
+def ensure_single_agent_config(config: BridgeConfig, role: str) -> None:
+    role_dir = config.agents_dir / role
+    role_dir.mkdir(parents=True, exist_ok=True)
+    cfg_file = role_dir / "opencode.json"
+    if not cfg_file.exists():
+        atomic_write_json(cfg_file, build_default_opencode_config(config, role))
+        return
+
+    try:
+        existing = json.loads(cfg_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        atomic_write_json(cfg_file, build_default_opencode_config(config, role))
+        return
+
+    changed = False
+    providers = existing.get("provider")
+    if isinstance(providers, dict):
+        for prov in providers.values():
+            if not isinstance(prov, dict):
+                continue
+            for section in ("options", "settings"):
+                sec_obj = prov.get(section)
+                if isinstance(sec_obj, dict):
+                    if not sec_obj.get("apiKey"):
+                        sec_obj["apiKey"] = config.proxy_api_key
+                        changed = True
+                    if sec_obj.get("baseURL") == "http://127.0.0.1:3000/v1":
+                        sec_obj["baseURL"] = f"{config.proxy_url}/v1"
+                        changed = True
+    if changed:
+        atomic_write_json(cfg_file, existing)
 
 
 def build_default_opencode_config(config: BridgeConfig, role: str) -> Dict[str, Any]:
@@ -369,37 +455,9 @@ def build_default_opencode_config(config: BridgeConfig, role: str) -> Dict[str, 
 def ensure_agent_configs(config: BridgeConfig) -> None:
     """Pastikan setiap profil agents/<role>/opencode.json memiliki URL :3001 dan apiKey."""
     for role in AGENT_ROLES:
-        role_dir = config.agents_dir / role
-        role_dir.mkdir(parents=True, exist_ok=True)
-        cfg_file = role_dir / "opencode.json"
-        if not cfg_file.exists():
-            atomic_write_json(cfg_file, build_default_opencode_config(config, role))
-            continue
+        ensure_single_agent_config(config, role)
 
-        # Jika file sudah ada, pastikan options.apiKey & settings.apiKey terisi
-        try:
-            existing = json.loads(cfg_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            atomic_write_json(cfg_file, build_default_opencode_config(config, role))
-            continue
-
-        changed = False
-        providers = existing.get("provider")
-        if isinstance(providers, dict):
-            for prov in providers.values():
-                if not isinstance(prov, dict):
-                    continue
-                for section in ("options", "settings"):
-                    sec_obj = prov.get(section)
-                    if isinstance(sec_obj, dict):
-                        if not sec_obj.get("apiKey"):
-                            sec_obj["apiKey"] = config.proxy_api_key
-                            changed = True
-                        if sec_obj.get("baseURL") == "http://127.0.0.1:3000/v1":
-                            sec_obj["baseURL"] = f"{config.proxy_url}/v1"
-                            changed = True
-        if changed:
-            atomic_write_json(cfg_file, existing)
+        # Konfigurasi bawaan sudah dipastikan lewat ensure_single_agent_config.
 
 
 # ---------------------------------------------------------------------------
@@ -867,27 +925,182 @@ def parse_reviewer_verdict(raw_text: str, fallback_answer: str) -> ReviewVerdict
     )
 
 
-def parse_inbox_command(raw_text: str) -> Tuple[str, str, Optional[str]]:
-    """Tentukan mode ('zero' | 'multi'), prompt bersih, dan target opsional."""
+@dataclasses.dataclass
+class ActiveAgentStep:
+    step_id: int
+    agent_name: str
+    agent_role: str
+    task: str
+
+
+@dataclasses.dataclass
+class InboxEnvelope:
+    mode: str
+    goal: str
+    target_hint: Optional[str]
+    run_id: Optional[str]
+    agents: List[Dict[str, Any]]
+
+
+def translate_error_to_indonesian(raw_error: str) -> str:
+    lower = (raw_error or "").lower()
+    if any(tok in lower for tok in ("dihentikan oleh pengguna", "run_aborted", "cancelled", "aborted")):
+        return "Dihentikan oleh pengguna"
+    if any(tok in lower for tok in ("not_granted", "401", "403", "izin belum", "permission")):
+        return "Izin belum diberikan untuk mengakses layanan AI."
+    if any(tok in lower for tok in ("rate_limited", "429", "terlalu banyak")):
+        return "Terlalu banyak permintaan. Silakan coba beberapa saat lagi."
+    if any(tok in lower for tok in ("service_unavailable", "connection refused", "proxy", "belum tersedia")):
+        return "Layanan AI belum tersedia."
+    return (raw_error or "").strip() or "Gagal memproses permintaan."
+
+
+def parse_active_agent_steps(
+    raw_text: str,
+    active_agents: Sequence[Dict[str, Any]],
+) -> List[ActiveAgentStep]:
+    """Parse JSON rencana menjadi maksimal 5 langkah untuk agen aktif yang tersedia.
+
+    Aturan parsing:
+    1. Bersihkan pagar kode markdown ```json / ```
+    2. Cari kurung kurawal pertama `{` dan terakhir `}`
+    3. Parse JSON dalam blok try/except
+    4. Buang langkah dengan nama agen yang tidak aktif atau tidak ada
+    5. Batasi maksimal 5 langkah
+    """
+    cleaned = (
+        (raw_text or "")
+        .replace("```json", "")
+        .replace("```JSON", "")
+        .replace("```", "")
+        .strip()
+    )
+    if not cleaned:
+        return []
+
+    first_brace = cleaned.find("{")
+    last_brace = cleaned.rfind("}")
+    if first_brace == -1 or last_brace <= first_brace:
+        return []
+
+    slice_json = cleaned[first_brace : last_brace + 1]
+    try:
+        parsed = json.loads(slice_json)
+    except json.JSONDecodeError:
+        return []
+
+    if not isinstance(parsed, dict):
+        return []
+    raw_steps = parsed.get("steps")
+    if not isinstance(raw_steps, list):
+        return []
+
+    active_by_lower: Dict[str, Dict[str, Any]] = {}
+    for ag in active_agents:
+        if ag.get("active", True) and str(ag.get("name", "")).strip():
+            active_by_lower[str(ag["name"]).strip().lower()] = ag
+
+    if not active_by_lower:
+        return []
+
+    valid_steps: List[ActiveAgentStep] = []
+    for item in raw_steps:
+        if len(valid_steps) >= 5:
+            break
+        if not isinstance(item, dict):
+            continue
+        agent_name = str(item.get("agent") or "").strip()
+        task_text = str(item.get("task") or item.get("instruction") or "").strip()
+        if not agent_name or not task_text:
+            continue
+        matched = active_by_lower.get(agent_name.lower())
+        if matched is None:
+            continue
+        valid_steps.append(
+            ActiveAgentStep(
+                step_id=len(valid_steps) + 1,
+                agent_name=str(matched["name"]).strip(),
+                agent_role=str(matched.get("role") or matched["name"]).strip(),
+                task=task_text,
+            )
+        )
+    return valid_steps
+
+
+def parse_inbox_envelope(raw_text: str) -> InboxEnvelope:
+    """Parse inbox_prompt.txt beserta metadata opsional `# run_id:` dan `# agents_json:`."""
     lines = raw_text.strip().splitlines()
     target_hint: Optional[str] = None
+    run_id: Optional[str] = None
+    parsed_agents: List[Dict[str, Any]] = []
     body_lines: List[str] = []
 
     for line in lines:
         stripped = line.strip()
-        if stripped.lower().startswith("target:") and target_hint is None:
+        lower = stripped.lower()
+        if lower.startswith("# run_id:") and run_id is None:
+            candidate = stripped.split(":", 1)[1].strip()
+            if candidate:
+                run_id = candidate
+                continue
+        if lower.startswith("# agents_json:") and not parsed_agents:
+            raw_json = stripped.split(":", 1)[1].strip()
+            try:
+                arr = json.loads(raw_json)
+                if isinstance(arr, list):
+                    for item in arr:
+                        if isinstance(item, dict) and str(item.get("name", "")).strip():
+                            parsed_agents.append(
+                                {
+                                    "id": str(item.get("id") or item["name"]).strip(),
+                                    "name": str(item["name"]).strip(),
+                                    "role": str(item.get("role") or item["name"]).strip(),
+                                    "active": bool(item.get("active", True)),
+                                }
+                            )
+                    continue
+            except json.JSONDecodeError:
+                pass
+        if lower.startswith("target:") and target_hint is None:
             candidate = stripped.split(":", 1)[1].strip()
             if candidate:
                 target_hint = candidate
                 continue
         body_lines.append(line)
 
+    if not parsed_agents:
+        parsed_agents = [dict(a) for a in DEFAULT_STUDIO_AGENTS]
+
     cleaned_body = "\n".join(body_lines).strip()
     if cleaned_body.startswith("/multi "):
-        return "multi", cleaned_body[len("/multi ") :].strip(), target_hint
+        return InboxEnvelope(
+            mode="multi",
+            goal=cleaned_body[len("/multi ") :].strip(),
+            target_hint=target_hint,
+            run_id=run_id,
+            agents=parsed_agents,
+        )
     if cleaned_body == "/multi":
-        return "multi", "", target_hint
-    return "zero", cleaned_body, target_hint
+        return InboxEnvelope(
+            mode="multi",
+            goal="",
+            target_hint=target_hint,
+            run_id=run_id,
+            agents=parsed_agents,
+        )
+    return InboxEnvelope(
+        mode="zero",
+        goal=cleaned_body,
+        target_hint=target_hint,
+        run_id=run_id,
+        agents=parsed_agents,
+    )
+
+
+def parse_inbox_command(raw_text: str) -> Tuple[str, str, Optional[str]]:
+    """Tentukan mode ('zero' | 'multi'), prompt bersih, dan target opsional."""
+    env = parse_inbox_envelope(raw_text)
+    return env.mode, env.goal, env.target_hint
 
 
 # ---------------------------------------------------------------------------
@@ -926,6 +1139,48 @@ class GuidedBridgeDaemon:
     def is_stop_requested(self) -> bool:
         return self._stop_requested
 
+    def has_cancel_flag(self) -> bool:
+        try:
+            return self.config.cancel_flag_file.exists()
+        except OSError:
+            return False
+
+    def clear_cancel_flag(self) -> None:
+        try:
+            if self.config.cancel_flag_file.exists():
+                self.config.cancel_flag_file.unlink()
+        except OSError:
+            pass
+
+    def is_task_cancelled(self) -> bool:
+        return self._stop_requested or self.has_cancel_flag()
+
+    def _emit_log(self, agent: str, message: str, mode: Optional[str] = None, is_error: bool = False) -> None:
+        self.ipc.append_event(
+            "log",
+            mode=mode,
+            detail={
+                "agent": agent.lower(),
+                "message": message,
+                "is_error": is_error,
+            },
+        )
+
+    def _emit_agent_status(
+        self,
+        agent_name: str,
+        status: str,
+        mode: Optional[str] = None,
+        elapsed_ms: Optional[int] = None,
+    ) -> None:
+        detail: Dict[str, Any] = {
+            "agent": agent_name,
+            "status": status,
+        }
+        if elapsed_ms is not None:
+            detail["elapsed_ms"] = max(0, int(elapsed_ms))
+        self.ipc.append_event("agent_status", mode=mode, detail=detail)
+
     def _update_status(self, status: str, mode: Optional[str], step: str) -> None:
         self.ipc.write_status(
             status=status,
@@ -942,171 +1197,193 @@ class GuidedBridgeDaemon:
     def _run_zero_agent(self, prompt: str, mode_label: str = "zero") -> Tuple[bool, str]:
         self._update_status("busy", mode_label, "zero_agent")
         self.ipc.append_event("zero_agent_started", mode=mode_label)
+        ensure_single_agent_config(self.config, "zero")
         res = self.runner.run(
             role="zero",
             prompt=prompt,
-            stop_requested=self.is_stop_requested,
+            stop_requested=self.is_task_cancelled,
         )
-        if res.cancelled:
-            return False, "Eksekusi dibatalkan oleh sinyal penghentian daemon."
+        if res.cancelled or self.is_task_cancelled():
+            return False, "Dihentikan oleh pengguna"
         if res.timed_out:
             return False, f"Waktu eksekusi agen habis ({self.config.opencode_timeout_sec} dtk)."
         if res.returncode != 0 and not res.text:
-            err = res.stderr_summary or f"aaz-opencode keluar dengan kode {res.returncode}"
+            err = translate_error_to_indonesian(
+                res.stderr_summary or f"aaz-opencode keluar dengan kode {res.returncode}"
+            )
             return False, err
         if not res.text:
-            return False, res.stderr_summary or "Agen zero tidak mengembalikan teks jawaban."
+            return False, translate_error_to_indonesian(
+                res.stderr_summary or "Model tidak mengembalikan teks jawaban."
+            )
+        self.ipc.append_event("result_final", mode=mode_label, detail={"text": res.text})
         return True, res.text
 
-    def _run_multi_agent(self, goal_prompt: str, run_id: str) -> Tuple[bool, str]:
+    def _run_multi_agent(
+        self,
+        goal_prompt: str,
+        run_id: str,
+        agents: Sequence[Dict[str, Any]],
+    ) -> Tuple[bool, str]:
         scratch_run_dir = self.config.scratch_dir / run_id
         scratch_run_dir.mkdir(parents=True, exist_ok=True)
 
-        # 1. Tahap Planner
-        self._update_status("busy", "multi", "planner")
-        self.ipc.append_event("multi_planner_started", mode="multi", detail={"run_id": run_id})
-        planner_prompt = (
-            "Anda adalah agent planner. Pecah tujuan berikut menjadi daftar langkah kerja terstruktur "
-            "dalam format JSON murni tanpa teks tambahan: "
-            '{"steps": [{"id": 1, "title": "...", "instruction": "..."}]}.\n\n'
-            f"Tujuan:\n{goal_prompt}"
-        )
-        plan_res = self.runner.run(
-            role="planner",
-            prompt=planner_prompt,
-            stop_requested=self.is_stop_requested,
-        )
-        if plan_res.cancelled:
-            return False, "Eksekusi planner dibatalkan oleh sinyal penghentian daemon."
+        active_agents = [a for a in agents if a.get("active", True) and str(a.get("name", "")).strip()]
+        if not active_agents:
+            return False, "Tidak ada agen aktif untuk mode Multi agent."
 
-        steps = parse_planner_steps(plan_res.text) if plan_res.text else None
-        if not steps:
-            self.logger.warning("Planner gagal menghasilkan JSON valid; fallback ke zero-agent.")
-            self.ipc.append_event(
-                "planner_fallback_to_zero",
-                mode="multi",
-                detail={"reason": "invalid_or_empty_planner_json", "bad_lines": plan_res.bad_lines},
+        planner_agent = next(
+            (a for a in active_agents if str(a["name"]).strip().lower() == "perencana"),
+            active_agents[0],
+        )
+        planner_name = str(planner_agent["name"]).strip()
+        planner_role = str(planner_agent.get("role") or planner_name).strip()
+        planner_dir = resolve_opencode_role_dir(planner_name)
+        ensure_single_agent_config(self.config, planner_dir)
+
+        active_list_desc = "\n".join(
+            f"- {a['name']}: {a.get('role') or a['name']}" for a in active_agents
+        )
+
+        # 1. Tahap Perencanaan (maksimal 5 langkah ke agen aktif yang tersedia)
+        self._update_status("busy", "multi", "perencana")
+        self._emit_agent_status(planner_name, "bekerja", mode="multi")
+        self._emit_log(
+            planner_name,
+            f"Menyusun rencana maksimal 5 langkah menggunakan agen aktif ({len(active_agents)} agen)...",
+            mode="multi",
+        )
+        self.ipc.append_event("multi_planner_started", mode="multi", detail={"run_id": run_id})
+
+        planner_prompt = (
+            f"Peran Anda: {planner_name} ({planner_role}).\n"
+            "Pecah tujuan berikut menjadi rencana kerja berurutan maksimal 5 langkah "
+            "dengan memilih HANYA dari daftar agen aktif di bawah ini:\n"
+            f"{active_list_desc}\n\n"
+            "Balas HANYA dengan JSON murni berformat:\n"
+            '{"steps": [{"agent": "NamaAgen", "task": "Instruksi tugas spesifik"}]}\n\n'
+            f"Tujuan keseluruhan:\n{goal_prompt}"
+        )
+        planner_started = time.monotonic()
+        plan_res = self.runner.run(
+            role=planner_dir,
+            prompt=planner_prompt,
+            stop_requested=self.is_task_cancelled,
+        )
+        planner_elapsed_ms = int((time.monotonic() - planner_started) * 1000)
+
+        if plan_res.cancelled or self.is_task_cancelled():
+            self._emit_agent_status(planner_name, "siap", mode="multi", elapsed_ms=planner_elapsed_ms)
+            return False, "Dihentikan oleh pengguna"
+
+        if plan_res.returncode != 0 and not plan_res.text:
+            self._emit_agent_status(planner_name, "gagal", mode="multi", elapsed_ms=planner_elapsed_ms)
+            err = translate_error_to_indonesian(
+                plan_res.stderr_summary or f"Agen {planner_name} gagal menyusun rencana."
             )
-            return self._run_zero_agent(goal_prompt, mode_label="multi")
+            return False, err
+
+        self._emit_agent_status(planner_name, "selesai", mode="multi", elapsed_ms=planner_elapsed_ms)
+
+        steps = parse_active_agent_steps(plan_res.text, active_agents)
+        if not steps:
+            first_agent = active_agents[0]
+            fallback_name = str(first_agent["name"]).strip()
+            fallback_role = str(first_agent.get("role") or fallback_name).strip()
+            notice = (
+                "Rencana JSON tidak valid atau kosong. "
+                f"Seluruh tugas dikirim ke agen aktif pertama ({fallback_name})."
+            )
+            self.logger.warning(notice)
+            self.ipc.append_event(
+                "planner_fallback",
+                mode="multi",
+                detail={"message": notice, "agent": fallback_name},
+            )
+            steps = [
+                ActiveAgentStep(
+                    step_id=1,
+                    agent_name=fallback_name,
+                    agent_role=fallback_role,
+                    task=goal_prompt,
+                )
+            ]
 
         atomic_write_json(
             scratch_run_dir / "plan.json",
             {"steps": [dataclasses.asdict(s) for s in steps]},
         )
 
-        # 2. Tahap Executor berurutan dengan konteks langkah sebelumnya di workspace/scratch/
-        step_outputs: Dict[int, str] = {}
+        # 2. Eksekusi langkah berurutan (maks 5 langkah) dengan peran, tujuan, tugas, & hasil sebelumnya
+        previous_output = ""
+        last_output = ""
         for idx, step in enumerate(steps, start=1):
-            if self.is_stop_requested():
-                return False, "Eksekusi langkah dibatalkan oleh sinyal penghentian daemon."
-            self._update_status("busy", "multi", f"executor_step_{idx}/{len(steps)}")
+            if self.is_task_cancelled():
+                return False, "Dihentikan oleh pengguna"
+
+            role_dir = resolve_opencode_role_dir(step.agent_name)
+            ensure_single_agent_config(self.config, role_dir)
+            self._update_status("busy", "multi", f"step_{idx}_{step.agent_name.lower()}")
+            self._emit_agent_status(step.agent_name, "bekerja", mode="multi")
             self.ipc.append_event(
                 "multi_executor_step_started",
                 mode="multi",
-                detail={"step_id": step.step_id, "title": step.title},
+                detail={"step_id": step.step_id, "agent": step.agent_name, "title": step.task},
             )
-            prev_context = self._format_previous_context(steps, step_outputs)
+
+            prev_section = previous_output if previous_output else "(Belum ada hasil langkah sebelumnya)"
             exec_prompt = (
+                f"Peran Anda: {step.agent_name} — {step.agent_role}\n\n"
                 f"Tujuan keseluruhan:\n{goal_prompt}\n\n"
-                f"Direktori catatan sementara: {scratch_run_dir}\n"
-                f"Konteks langkah sebelumnya:\n{prev_context}\n\n"
-                f"Jalankan Langkah {step.step_id} ({step.title}):\n{step.instruction}"
+                f"Tugas langkah {idx} dari {len(steps)}:\n{step.task}\n\n"
+                f"Hasil langkah sebelumnya:\n{prev_section}"
             )
+            step_started = time.monotonic()
             exec_res = self.runner.run(
-                role="executor",
+                role=role_dir,
                 prompt=exec_prompt,
-                stop_requested=self.is_stop_requested,
+                stop_requested=self.is_task_cancelled,
             )
-            if exec_res.cancelled:
-                return False, "Eksekusi langkah dibatalkan oleh sinyal penghentian daemon."
+            step_elapsed_ms = int((time.monotonic() - step_started) * 1000)
+
+            if exec_res.cancelled or self.is_task_cancelled():
+                self._emit_agent_status(step.agent_name, "siap", mode="multi", elapsed_ms=step_elapsed_ms)
+                return False, "Dihentikan oleh pengguna"
             if exec_res.timed_out:
-                return False, f"Langkah {step.step_id} melebihi batas waktu."
+                self._emit_agent_status(step.agent_name, "gagal", mode="multi", elapsed_ms=step_elapsed_ms)
+                return False, f"Waktu langkah {idx} ({step.agent_name}) habis."
             if exec_res.returncode != 0 and not exec_res.text:
-                return False, exec_res.stderr_summary or f"Executor gagal pada langkah {step.step_id}."
+                self._emit_agent_status(step.agent_name, "gagal", mode="multi", elapsed_ms=step_elapsed_ms)
+                err = translate_error_to_indonesian(
+                    exec_res.stderr_summary or f"Agen {step.agent_name} gagal pada langkah {idx}."
+                )
+                return False, err
 
             step_text = exec_res.text or "(Selesai tanpa keluaran teks)"
-            step_outputs[step.step_id] = step_text
-            atomic_write_text(scratch_run_dir / f"step_{step.step_id}.md", step_text + "\n")
+            last_output = step_text
+            previous_output = step_text
+            atomic_write_text(scratch_run_dir / f"step_{idx}_{role_dir}.md", step_text + "\n")
 
-        # 3. Tahap Reviewer dengan maksimal MULTI_MAX_REVISIONS revisi
-        max_rev = max(0, self.config.multi_max_revisions)
-        for revision in range(max_rev + 1):
-            if self.is_stop_requested():
-                return False, "Tinjauan dibatalkan oleh sinyal penghentian daemon."
-
-            self._update_status("busy", "multi", f"reviewer_round_{revision}")
-            combined_draft = self._format_previous_context(steps, step_outputs)
-            reviewer_prompt = (
-                "Anda adalah agent reviewer. Tinjau apakah hasil langkah-langkah di bawah sudah "
-                "menjawab tujuan dengan akurat dan lengkap. Balas dalam JSON murni:\n"
-                '{"approved": true/false, "feedback": "...", "revise_steps": [1], "final_answer": "..."}\n\n'
-                f"Tujuan:\n{goal_prompt}\n\n"
-                f"Hasil sementara:\n{combined_draft}"
-            )
-            rev_res = self.runner.run(
-                role="reviewer",
-                prompt=reviewer_prompt,
-                stop_requested=self.is_stop_requested,
-            )
-            if rev_res.cancelled:
-                return False, "Tinjauan reviewer dibatalkan oleh sinyal penghentian daemon."
-
-            verdict = parse_reviewer_verdict(rev_res.text, fallback_answer=combined_draft)
-            atomic_write_text(
-                scratch_run_dir / f"review_{revision}.md",
-                rev_res.text or combined_draft,
-            )
-
-            if verdict.approved or revision >= max_rev:
-                self.ipc.append_event(
-                    "multi_review_completed",
-                    mode="multi",
-                    detail={"revision": revision, "approved": verdict.approved},
-                )
-                return True, verdict.final_answer
-
-            # Revisi ditolak dan kuota revisi masih tersedia
-            target_ids = [sid for sid in verdict.revise_steps if sid in step_outputs]
-            if not target_ids:
-                target_ids = [steps[-1].step_id]
-
-            self.ipc.append_event(
-                "multi_revision_requested",
+            self._emit_agent_status(step.agent_name, "selesai", mode="multi", elapsed_ms=step_elapsed_ms)
+            self._emit_log(
+                step.agent_name,
+                f"Langkah {idx}/{len(steps)} selesai ({step_elapsed_ms / 1000.0:.1f} dtk).",
                 mode="multi",
-                detail={"revision": revision + 1, "revise_steps": target_ids},
             )
-            for step in steps:
-                if step.step_id not in target_ids:
-                    continue
-                if self.is_stop_requested():
-                    return False, "Revisi dibatalkan oleh sinyal penghentian daemon."
-                self._update_status("busy", "multi", f"revise_{revision + 1}_step_{step.step_id}")
-                revise_prompt = (
-                    f"Tujuan:\n{goal_prompt}\n\n"
-                    f"Perbaiki Langkah {step.step_id} ({step.title}) berdasarkan masukan reviewer:\n"
-                    f"{verdict.feedback}\n\n"
-                    f"Hasil sebelumnya:\n{step_outputs.get(step.step_id, '')}"
-                )
-                fix_res = self.runner.run(
-                    role="executor",
-                    prompt=revise_prompt,
-                    stop_requested=self.is_stop_requested,
-                )
-                if fix_res.cancelled:
-                    return False, "Revisi executor dibatalkan oleh sinyal penghentian daemon."
-                if fix_res.text:
-                    step_outputs[step.step_id] = fix_res.text
-                    atomic_write_text(scratch_run_dir / f"step_{step.step_id}_rev{revision + 1}.md", fix_res.text + "\n")
+            self.ipc.append_event(
+                "step_chip",
+                mode="multi",
+                detail={
+                    "step": idx,
+                    "agent": step.agent_name,
+                    "task": step.task,
+                    "output": step_text,
+                    "duration_ms": step_elapsed_ms,
+                },
+            )
 
-        return True, self._format_previous_context(steps, step_outputs)
-
-    @staticmethod
-    def _format_previous_context(steps: Sequence[PlannedStep], outputs: Dict[int, str]) -> str:
-        blocks: List[str] = []
-        for step in steps:
-            if step.step_id in outputs:
-                blocks.append(f"### Langkah {step.step_id}: {step.title}\n{outputs[step.step_id]}")
-        return "\n\n".join(blocks) if blocks else "(Belum ada hasil langkah sebelumnya)"
+        self.ipc.append_event("result_final", mode="multi", detail={"text": last_output})
+        return True, last_output
 
     def process_once(self) -> bool:
         """Periksa inbox_prompt.txt sekali. Mengembalikan True jika ada prompt diproses."""
@@ -1128,11 +1405,15 @@ class GuidedBridgeDaemon:
             return False
 
         if not raw_text.strip():
-            # Abaikan file kosong atau hanya spasi
             return False
 
+        # Bersihkan flag pembatalan lama sebelum memulai run baru
+        self.clear_cancel_flag()
+
         archived_path, digest = self.ipc.archive_inbox(raw_text)
-        if digest == self._last_prompt_hash:
+        envelope = parse_inbox_envelope(raw_text)
+        # Jangan skip bila dikirim ulang dengan run_id berbeda dari UI Android
+        if envelope.run_id is None and digest == self._last_prompt_hash:
             self.logger.info("Melewati prompt duplikat berturut-turut (%s).", archived_path.name)
             self.ipc.append_event(
                 "duplicate_prompt_skipped",
@@ -1141,7 +1422,9 @@ class GuidedBridgeDaemon:
             return False
 
         self._last_prompt_hash = digest
-        mode, clean_prompt, target_hint = parse_inbox_command(raw_text)
+        mode = envelope.mode
+        clean_prompt = envelope.goal
+        target_hint = envelope.target_hint
         if not clean_prompt:
             self.ipc.write_response(
                 prompt_text=raw_text,
@@ -1162,6 +1445,7 @@ class GuidedBridgeDaemon:
             mode=mode,
             detail={
                 "archived": archived_path.name,
+                "run_id": envelope.run_id or archived_path.stem,
                 "target": target_hint,
                 "prompt_summary": summarize_prompt_80(clean_prompt),
             },
@@ -1169,49 +1453,67 @@ class GuidedBridgeDaemon:
 
         try:
             proxy_ok = self.proxy.ensure_running(
-                stop_requested=self.is_stop_requested,
+                stop_requested=self.is_task_cancelled,
                 on_starting=lambda: self._update_status("starting_proxy", mode, "starting_proxy"),
             )
             if not proxy_ok:
                 elapsed = time.monotonic() - self._active_start_mono
-                err_msg = "Dibatalkan saat menunggu kesiapan proxy." if self._stop_requested else "Proxy freellmapi gagal siap."
+                user_cancelled = self.has_cancel_flag() or self._stop_requested
+                err_msg = "Dihentikan oleh pengguna" if user_cancelled else "Layanan AI belum tersedia."
                 self.ipc.write_response(clean_prompt, mode, elapsed, error_text=err_msg)
-                self._update_status("idle" if self._stop_requested else "error", mode, "proxy_unavailable")
+                self._update_status("idle" if user_cancelled else "error", mode, "cancelled" if user_cancelled else "proxy_unavailable")
+                if user_cancelled:
+                    self.ipc.append_event("run_aborted", mode=mode, detail={"message": err_msg, "total_ms": int(elapsed * 1000)})
+                else:
+                    self.ipc.append_event("prompt_failed", mode=mode, detail={"elapsed_sec": round(elapsed, 2), "error": err_msg})
                 return True
 
             augmented = self._build_augmented_prompt(clean_prompt, target_hint)
-            run_id = archived_path.stem
+            run_id = envelope.run_id or archived_path.stem
             if mode == "multi":
-                ok, output = self._run_multi_agent(augmented, run_id=run_id)
+                ok, output = self._run_multi_agent(augmented, run_id=run_id, agents=envelope.agents)
             else:
                 ok, output = self._run_zero_agent(augmented, mode_label="zero")
 
             elapsed = time.monotonic() - self._active_start_mono
-            if ok:
+            user_cancelled = self.has_cancel_flag() or self._stop_requested
+            if ok and not user_cancelled:
                 self.ipc.write_response(clean_prompt, mode, elapsed, answer_text=output)
                 self._update_status("done", mode, "completed")
                 self.ipc.append_event(
                     "prompt_completed",
                     mode=mode,
-                    detail={"elapsed_sec": round(elapsed, 2)},
+                    detail={"elapsed_sec": round(elapsed, 2), "total_ms": int(elapsed * 1000)},
+                )
+            elif user_cancelled:
+                err_msg = "Dihentikan oleh pengguna"
+                self.ipc.write_response(clean_prompt, mode, elapsed, error_text=err_msg)
+                self._update_status("idle", mode, "cancelled")
+                self.ipc.append_event(
+                    "run_aborted",
+                    mode=mode,
+                    detail={"message": err_msg, "total_ms": int(elapsed * 1000)},
                 )
             else:
-                self.ipc.write_response(clean_prompt, mode, elapsed, error_text=output)
-                final_status = "idle" if self._stop_requested else "error"
-                self._update_status(final_status, mode, "cancelled" if self._stop_requested else "failed")
+                safe_err = translate_error_to_indonesian(output)
+                self.ipc.write_response(clean_prompt, mode, elapsed, error_text=safe_err)
+                self._update_status("error", mode, "failed")
                 self.ipc.append_event(
                     "prompt_failed",
                     mode=mode,
-                    detail={"elapsed_sec": round(elapsed, 2), "error": output[:200]},
+                    detail={"elapsed_sec": round(elapsed, 2), "total_ms": int(elapsed * 1000), "error": safe_err[:200]},
                 )
         except Exception as exc:
             elapsed = time.monotonic() - self._active_start_mono
-            err_msg = redact_secrets(f"Galat tak terduga: {exc}", [self.config.proxy_api_key])
+            err_msg = translate_error_to_indonesian(
+                redact_secrets(f"Galat tak terduga: {exc}", [self.config.proxy_api_key])
+            )
             self.logger.exception("Galat memproses prompt: %s", err_msg)
             self.ipc.write_response(clean_prompt, mode, elapsed, error_text=err_msg)
             self._update_status("error", mode, "exception")
             self.ipc.append_event("daemon_exception", mode=mode, detail={"error": err_msg})
         finally:
+            self.clear_cancel_flag()
             self._busy = False
             self._active_prompt = None
             self._active_mode = None

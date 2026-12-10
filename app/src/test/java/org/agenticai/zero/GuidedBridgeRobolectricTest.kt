@@ -13,9 +13,9 @@ import org.robolectric.annotation.Config
 class GuidedBridgeRobolectricTest {
 
     @Test
-    fun `app name matches AAZ Guided Bridge`() {
+    fun `app name matches Agentic AI studio`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("AAZ Guided Bridge", appName)
+        assertEquals("Agentic AI studio", appName)
     }
 }

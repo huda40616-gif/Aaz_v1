@@ -1,0 +1,16 @@
+{
+  "policy": {
+    "max_bytes_per_file": 2097152,
+    "backup_count": 3,
+    "max_total_bytes": 8388608,
+    "rotation": "numbered",
+    "note": "Bukti tertua di luar backup_count dihapus saat rotasi. Periode retensi bergantung pada volume event."
+  },
+  "updated_at": "2026-12-05T16:50:24.545250+00:00",
+  "files": [
+    "audit.jsonl",
+    "audit.jsonl.1",
+    "audit.jsonl.2",
+    "audit.jsonl.3"
+  ]
+}

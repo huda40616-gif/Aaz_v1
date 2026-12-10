@@ -1,0 +1,6 @@
+{
+  "name": "AAZ Guided Bridge",
+  "description": "Read-only Android dashboard monitoring Termux bridge.py state, approval IDs, diffs, and logs from /storage/emulated/0/guided_bridge/",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

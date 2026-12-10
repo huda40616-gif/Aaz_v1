@@ -1,0 +1,2017 @@
+package org.agenticai.zero
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Environment
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
+import org.json.JSONArray
+import org.json.JSONObject
+
+object GuidedBridgeConstants {
+    const val PACKAGE_ID: String = "org.agenticai.zero"
+    const val SHARED_DIR_PATH: String = "/storage/emulated/0/guided_bridge"
+    const val ANDROID_SRC_DIR_NAME: String = "android_src"
+    const val DEFAULT_IPC_CHANNEL: String = "aaz.runtime.snapshot.v1"
+    const val DEFAULT_UID_PIN: Int = -1
+    const val FILE_STATE_JSON: String = "state.json"
+    const val FILE_SESSION_LOG: String = "session_log.md"
+    const val FILE_LATEST_PATCH: String = "latest_patch.diff"
+    const val FILE_PROMPT_CLAUDE: String = "prompt_for_claude.txt"
+    const val FILE_DECISION_JSON: String = "decision.json"
+    const val MAX_TEXT_PREVIEW_CHARS: Int = 12_000
+    const val MAX_ANDROID_SRC_FILES: Int = 60
+}
+
+enum class DataSourceStatus {
+    LIVE,
+    MOCK,
+    DISCONNECTED
+}
+
+enum class ArtifactTab(val label: String, val fileName: String) {
+    SESSION_LOG("Log", GuidedBridgeConstants.FILE_SESSION_LOG),
+    LATEST_PATCH("Diff", GuidedBridgeConstants.FILE_LATEST_PATCH),
+    PROMPT_FOR_CLAUDE("Prompt", GuidedBridgeConstants.FILE_PROMPT_CLAUDE),
+    STATE_JSON("State", GuidedBridgeConstants.FILE_STATE_JSON),
+    ANDROID_SRC("android_src/", GuidedBridgeConstants.ANDROID_SRC_DIR_NAME)
+}
+
+data class IpcRuntimeConfig(
+    val channelName: String = GuidedBridgeConstants.DEFAULT_IPC_CHANNEL,
+    val uidPin: Int = GuidedBridgeConstants.DEFAULT_UID_PIN
+) {
+    val isUidPinEnabled: Boolean get() = uidPin >= 0
+}
+
+data class ArtifactFileStatus(
+    val fileName: String,
+    val exists: Boolean,
+    val sizeBytes: Long,
+    val lastModifiedLabel: String
+)
+
+data class ToolLayerDescriptor(
+    val id: String,
+    val title: String,
+    val roleLabel: String,
+    val entryPoints: List<String>,
+    val statusBadge: String,
+    val description: String
+)
+
+data class AndroidSrcFileEntry(
+    val relativePath: String,
+    val sizeBytes: Long,
+    val lastModifiedLabel: String,
+    val contentPreview: String
+)
+
+data class GuidedBridgeState(
+    val packageName: String = GuidedBridgeConstants.PACKAGE_ID,
+    val isReadOnly: Boolean = true,
+    val dataSourceStatus: DataSourceStatus = DataSourceStatus.DISCONNECTED,
+    val hasStoragePermission: Boolean = false,
+    val showMockPreview: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val bridgeDirectoryPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
+    val lastStep: String = "Awaiting state.json",
+    val approvalId: String = "NONE",
+    val taskSummary: String = "No active bridge.py task detected yet.",
+    val decisionStatus: String = "UNAVAILABLE",
+    val targetFiles: List<String> = emptyList(),
+    val executedToolScripts: List<String> = listOf(
+        "bridge.py (prepare / apply --yes / status)",
+        "scripts/build_android_termux.sh",
+        "android-app/"
+    ),
+    val updatedAt: String = "—",
+    val lastRefreshedAt: String = "—",
+    val ipcConfig: IpcRuntimeConfig = IpcRuntimeConfig(),
+    val toolLayers: List<ToolLayerDescriptor> = emptyList(),
+    val artifacts: List<ArtifactFileStatus> = emptyList(),
+    val androidSrcFiles: List<AndroidSrcFileEntry> = emptyList(),
+    val sessionLogExcerpt: String = "",
+    val latestPatchDiffExcerpt: String = "",
+    val promptForClaudeExcerpt: String = "",
+    val rawStateJson: String = "",
+    val statusDetail: String = "Checking storage access and shared bridge directory..."
+)
+
+object GuidedBridgePermissionHelper {
+    fun hasStorageReadPermission(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+}
+
+object GuidedBridgeStorageReader {
+
+    private val trackedArtifactNames = listOf(
+        GuidedBridgeConstants.FILE_STATE_JSON,
+        GuidedBridgeConstants.FILE_SESSION_LOG,
+        GuidedBridgeConstants.FILE_LATEST_PATCH,
+        GuidedBridgeConstants.FILE_PROMPT_CLAUDE,
+        GuidedBridgeConstants.FILE_DECISION_JSON
+    )
+
+    fun loadSnapshot(
+        hasPermission: Boolean,
+        preferMockFallback: Boolean,
+        bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH
+    ): GuidedBridgeState {
+        val nowLabel = formatTimestamp(System.currentTimeMillis())
+
+        if (!hasPermission) {
+            return if (preferMockFallback) {
+                buildMockState(
+                    hasPermission = false,
+                    lastRefreshedAt = nowLabel,
+                    detail = "MOCK FALLBACK ACTIVE: Storage permission not granted yet. Grant access to read live Termux data."
+                )
+            } else {
+                buildDisconnectedState(
+                    hasPermission = false,
+                    bridgeDirPath = bridgeDirPath,
+                    lastRefreshedAt = nowLabel,
+                    detail = "Storage permission is required to read $bridgeDirPath. Tap Grant Storage Access below."
+                )
+            }
+        }
+
+        val bridgeDir = File(bridgeDirPath)
+        if (!bridgeDir.exists() || !bridgeDir.isDirectory) {
+            return if (preferMockFallback) {
+                buildMockState(
+                    hasPermission = true,
+                    lastRefreshedAt = nowLabel,
+                    detail = "MOCK FALLBACK ACTIVE: Directory $bridgeDirPath not found yet. Run bridge.py in Termux first."
+                )
+            } else {
+                buildDisconnectedState(
+                    hasPermission = true,
+                    bridgeDirPath = bridgeDirPath,
+                    lastRefreshedAt = nowLabel,
+                    detail = "Directory $bridgeDirPath was not found. Run bridge.py prepare in Termux to initialize artifacts."
+                )
+            }
+        }
+
+        val artifactStatuses = trackedArtifactNames.map { fileName ->
+            val file = File(bridgeDir, fileName)
+            val exists = file.exists() && file.isFile
+            ArtifactFileStatus(
+                fileName = fileName,
+                exists = exists,
+                sizeBytes = if (exists) file.length() else 0L,
+                lastModifiedLabel = if (exists) formatTimestamp(file.lastModified()) else "Missing"
+            )
+        }
+
+        val androidSrcDir = File(bridgeDir, GuidedBridgeConstants.ANDROID_SRC_DIR_NAME)
+        val androidSrcEntries = scanAndroidSrcFiles(androidSrcDir)
+
+        val stateFile = File(bridgeDir, GuidedBridgeConstants.FILE_STATE_JSON)
+        val logFile = File(bridgeDir, GuidedBridgeConstants.FILE_SESSION_LOG)
+        val diffFile = File(bridgeDir, GuidedBridgeConstants.FILE_LATEST_PATCH)
+        val promptFile = File(bridgeDir, GuidedBridgeConstants.FILE_PROMPT_CLAUDE)
+        val decisionFile = File(bridgeDir, GuidedBridgeConstants.FILE_DECISION_JSON)
+
+        val rawState = readTextBounded(stateFile, tailLines = null)
+        val logExcerpt = readTextBounded(logFile, tailLines = 120)
+        val diffExcerpt = readTextBounded(diffFile, tailLines = null)
+        val promptExcerpt = readTextBounded(promptFile, tailLines = null)
+        val rawDecision = readTextBounded(decisionFile, tailLines = null)
+
+        if (!stateFile.exists() || rawState.isBlank()) {
+            return if (preferMockFallback) {
+                buildMockState(
+                    hasPermission = true,
+                    lastRefreshedAt = nowLabel,
+                    detail = "MOCK FALLBACK ACTIVE: state.json is missing or empty in $bridgeDirPath."
+                )
+            } else {
+                val layers = buildToolLayers(
+                    dataSourceStatus = DataSourceStatus.DISCONNECTED,
+                    lastStep = "Waiting for state.json",
+                    approvalId = "PENDING",
+                    targetFiles = emptyList(),
+                    executedScripts = defaultToolScripts(),
+                    androidSrcCount = androidSrcEntries.size,
+                    ipcConfig = IpcRuntimeConfig()
+                )
+                GuidedBridgeState(
+                    packageName = GuidedBridgeConstants.PACKAGE_ID,
+                    isReadOnly = true,
+                    dataSourceStatus = DataSourceStatus.DISCONNECTED,
+                    hasStoragePermission = true,
+                    showMockPreview = false,
+                    bridgeDirectoryPath = bridgeDirPath,
+                    lastStep = "Waiting for state.json",
+                    approvalId = "PENDING",
+                    taskSummary = "Shared directory found, but state.json has not been written by bridge.py yet.",
+                    decisionStatus = parseDecisionFallback(rawDecision) ?: "NOT_READY",
+                    targetFiles = emptyList(),
+                    executedToolScripts = defaultToolScripts(),
+                    updatedAt = "—",
+                    lastRefreshedAt = nowLabel,
+                    ipcConfig = IpcRuntimeConfig(),
+                    toolLayers = layers,
+                    artifacts = artifactStatuses,
+                    androidSrcFiles = androidSrcEntries,
+                    sessionLogExcerpt = logExcerpt.ifBlank { "No session_log.md entries available yet." },
+                    latestPatchDiffExcerpt = diffExcerpt.ifBlank { "No latest_patch.diff available yet." },
+                    promptForClaudeExcerpt = promptExcerpt.ifBlank { "No prompt_for_claude.txt available yet." },
+                    rawStateJson = "state.json not found in $bridgeDirPath",
+                    statusDetail = "Connected to $bridgeDirPath, waiting for bridge.py to write state.json."
+                )
+            }
+        }
+
+        val parsedResult = runCatching { JSONObject(rawState) }
+        val json = parsedResult.getOrNull()
+        if (json == null) {
+            val layers = buildToolLayers(
+                dataSourceStatus = DataSourceStatus.DISCONNECTED,
+                lastStep = "Parse Error",
+                approvalId = "INVALID_JSON",
+                targetFiles = emptyList(),
+                executedScripts = defaultToolScripts(),
+                androidSrcCount = androidSrcEntries.size,
+                ipcConfig = IpcRuntimeConfig()
+            )
+            return GuidedBridgeState(
+                packageName = GuidedBridgeConstants.PACKAGE_ID,
+                isReadOnly = true,
+                dataSourceStatus = DataSourceStatus.DISCONNECTED,
+                hasStoragePermission = true,
+                showMockPreview = false,
+                bridgeDirectoryPath = bridgeDirPath,
+                lastStep = "Parse Error",
+                approvalId = "INVALID_JSON",
+                taskSummary = "state.json could not be parsed: ${parsedResult.exceptionOrNull()?.message ?: "Malformed JSON"}",
+                decisionStatus = parseDecisionFallback(rawDecision) ?: "ERROR",
+                targetFiles = emptyList(),
+                executedToolScripts = defaultToolScripts(),
+                updatedAt = formatTimestamp(stateFile.lastModified()),
+                lastRefreshedAt = nowLabel,
+                ipcConfig = IpcRuntimeConfig(),
+                toolLayers = layers,
+                artifacts = artifactStatuses,
+                androidSrcFiles = androidSrcEntries,
+                sessionLogExcerpt = logExcerpt.ifBlank { "No session_log.md entries available." },
+                latestPatchDiffExcerpt = diffExcerpt.ifBlank { "No latest_patch.diff available." },
+                promptForClaudeExcerpt = promptExcerpt.ifBlank { "No prompt_for_claude.txt available." },
+                rawStateJson = rawState,
+                statusDetail = "state.json exists but contains invalid JSON."
+            )
+        }
+
+        val lastStep = firstNonBlankString(
+            json,
+            "last_step", "step", "current_step", "phase", "command"
+        ) ?: "prepare"
+
+        val approvalId = firstNonBlankString(
+            json,
+            "approval_id", "approvalId", "latest_approval_id"
+        ) ?: "NONE"
+
+        val taskSummary = firstNonBlankString(
+            json,
+            "task", "task_summary", "summary", "description", "goal"
+        ) ?: "No task summary recorded in state.json."
+
+        val decisionFromState = firstNonBlankString(
+            json,
+            "decision", "status", "approval_status", "state"
+        )
+        val decisionFromFile = parseDecisionFallback(rawDecision)
+        val decisionStatus = decisionFromFile ?: decisionFromState ?: "PREPARED"
+
+        val updatedAt = firstNonBlankString(
+            json,
+            "updated_at", "timestamp", "last_updated", "created_at"
+        ) ?: formatTimestamp(stateFile.lastModified())
+
+        val targetFiles = extractTargetFiles(json)
+        val executedScripts = extractExecutedScripts(json)
+        val ipcConfig = extractIpcConfig(json)
+        val layers = buildToolLayers(
+            dataSourceStatus = DataSourceStatus.LIVE,
+            lastStep = lastStep,
+            approvalId = approvalId,
+            targetFiles = targetFiles,
+            executedScripts = executedScripts,
+            androidSrcCount = androidSrcEntries.size,
+            ipcConfig = ipcConfig
+        )
+
+        return GuidedBridgeState(
+            packageName = GuidedBridgeConstants.PACKAGE_ID,
+            isReadOnly = true,
+            dataSourceStatus = DataSourceStatus.LIVE,
+            hasStoragePermission = true,
+            showMockPreview = false,
+            bridgeDirectoryPath = bridgeDirPath,
+            lastStep = lastStep,
+            approvalId = approvalId,
+            taskSummary = taskSummary,
+            decisionStatus = decisionStatus,
+            targetFiles = targetFiles,
+            executedToolScripts = executedScripts,
+            updatedAt = updatedAt,
+            lastRefreshedAt = nowLabel,
+            ipcConfig = ipcConfig,
+            toolLayers = layers,
+            artifacts = artifactStatuses,
+            androidSrcFiles = androidSrcEntries,
+            sessionLogExcerpt = logExcerpt.ifBlank { "session_log.md is empty or not synced yet." },
+            latestPatchDiffExcerpt = diffExcerpt.ifBlank { "latest_patch.diff is empty or not synced yet." },
+            promptForClaudeExcerpt = promptExcerpt.ifBlank { "prompt_for_claude.txt is empty or not synced yet." },
+            rawStateJson = runCatching { json.toString(2) }.getOrDefault(rawState),
+            statusDetail = "Synchronized read-only snapshot from $bridgeDirPath."
+        )
+    }
+
+    private fun scanAndroidSrcFiles(androidSrcDir: File): List<AndroidSrcFileEntry> {
+        if (!androidSrcDir.exists() || !androidSrcDir.isDirectory || !androidSrcDir.canRead()) {
+            return emptyList()
+        }
+        return runCatching {
+            androidSrcDir.walkTopDown()
+                .filter { it.isFile && it.canRead() }
+                .take(GuidedBridgeConstants.MAX_ANDROID_SRC_FILES)
+                .map { file ->
+                    val relative = file.relativeTo(androidSrcDir).path
+                    AndroidSrcFileEntry(
+                        relativePath = relative,
+                        sizeBytes = file.length(),
+                        lastModifiedLabel = formatTimestamp(file.lastModified()),
+                        contentPreview = readTextBounded(file, tailLines = null)
+                            .ifBlank { "// Empty or unreadable file" }
+                    )
+                }
+                .sortedBy { it.relativePath }
+                .toList()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun buildToolLayers(
+        dataSourceStatus: DataSourceStatus,
+        lastStep: String,
+        approvalId: String,
+        targetFiles: List<String>,
+        executedScripts: List<String>,
+        androidSrcCount: Int,
+        ipcConfig: IpcRuntimeConfig
+    ): List<ToolLayerDescriptor> {
+        val statusTag = when (dataSourceStatus) {
+            DataSourceStatus.LIVE -> "LIVE"
+            DataSourceStatus.MOCK -> "MOCK"
+            DataSourceStatus.DISCONNECTED -> "OFFLINE"
+        }
+
+        val orchestrationPoints = listOf(
+            "bridge.py prepare \"<task>\" [targets...]",
+            "bridge.py apply --yes",
+            "bridge.py status"
+        )
+
+        val activeCodePoints = buildList {
+            if (targetFiles.isNotEmpty()) {
+                addAll(targetFiles.map { "target: $it" })
+            } else {
+                add("workspace/ (confined patch target)")
+            }
+            addAll(executedScripts)
+            add(
+                if (androidSrcCount > 0) {
+                    "android_src/ ($androidSrcCount snapshot files)"
+                } else {
+                    "android_src/ (optional snapshot dir)"
+                }
+            )
+        }
+
+        val ipcPoints = listOf(
+            "channel: ${ipcConfig.channelName}",
+            "uid_pin: ${ipcConfig.uidPin} (${if (ipcConfig.isUidPinEnabled) "active" else "disabled by default"})",
+            "mode: READ-ONLY snapshot observer"
+        )
+
+        return listOf(
+            ToolLayerDescriptor(
+                id = "orchestration",
+                title = "1. Layer Orkestrasi Tool AAZ",
+                roleLabel = "bridge.py (Termux Source of Truth)",
+                entryPoints = orchestrationPoints,
+                statusBadge = "$statusTag • step: $lastStep",
+                description = "Mengelola siklus step, validasi path dalam workspace/, pembuatan Approval ID ($approvalId), pratinjau/penerapan unified diff, dan penulisan log."
+            ),
+            ToolLayerDescriptor(
+                id = "active_code",
+                title = "2. Layer Kode & Artefak Aktif",
+                roleLabel = "workspace/ • scripts/ • android-app/ • guided_bridge/",
+                entryPoints = activeCodePoints,
+                statusBadge = "${targetFiles.size} target • $androidSrcCount android_src",
+                description = "Menghimpun berkas target di workspace/, skrip build Termux, artefak state/log/diff/prompt di penyimpanan bersama, serta snapshot kode android_src/ bila ada."
+            ),
+            ToolLayerDescriptor(
+                id = "runtime_ipc",
+                title = "3. Layer Runtime & IPC Abstrak",
+                roleLabel = "org.agenticai.zero (Read-Only Dashboard)",
+                entryPoints = ipcPoints,
+                statusBadge = "READ-ONLY",
+                description = "Menyajikan telemetri jembatan secara read-only tanpa mengubah berkas workspace/ atau artefak bridge.py dari aplikasi Android."
+            )
+        )
+    }
+
+    private fun defaultToolScripts(): List<String> = listOf(
+        "bridge.py",
+        "scripts/build_android_termux.sh",
+        "android-app/"
+    )
+
+    private fun extractExecutedScripts(json: JSONObject): List<String> {
+        val list = mutableListOf<String>()
+        val keys = listOf("scripts", "executed_files", "active_layers", "tools", "project_paths")
+        for (key in keys) {
+            val array = json.optJSONArray(key)
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val item = array.optString(i).trim()
+                    if (item.isNotEmpty() && item != "null") {
+                        list.add(item)
+                    }
+                }
+            }
+        }
+        return if (list.isNotEmpty()) list.distinct() else defaultToolScripts()
+    }
+
+    private fun extractTargetFiles(json: JSONObject): List<String> {
+        val list = mutableListOf<String>()
+        val keys = listOf("targets", "target_files", "files", "allowed_targets")
+        for (key in keys) {
+            val array: JSONArray? = json.optJSONArray(key)
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val item = array.optString(i).trim()
+                    if (item.isNotEmpty() && item != "null") {
+                        list.add(item)
+                    }
+                }
+                if (list.isNotEmpty()) return list
+            }
+        }
+        val singleTarget = firstNonBlankString(json, "target", "target_file", "workspace_target")
+        if (singleTarget != null) {
+            list.add(singleTarget)
+        }
+        return list
+    }
+
+    private fun extractIpcConfig(json: JSONObject): IpcRuntimeConfig {
+        val ipcObj = json.optJSONObject("ipc") ?: json.optJSONObject("ipc_config")
+        val channel = ipcObj?.let {
+            firstNonBlankString(it, "channel", "channel_name", "protocol")
+        } ?: firstNonBlankString(json, "ipc_channel", "ipc_protocol")
+            ?: GuidedBridgeConstants.DEFAULT_IPC_CHANNEL
+
+        val uidPin = when {
+            ipcObj != null && ipcObj.has("uid_pin") -> ipcObj.optInt("uid_pin", GuidedBridgeConstants.DEFAULT_UID_PIN)
+            json.has("uid_pin") -> json.optInt("uid_pin", GuidedBridgeConstants.DEFAULT_UID_PIN)
+            else -> GuidedBridgeConstants.DEFAULT_UID_PIN
+        }
+        return IpcRuntimeConfig(channelName = channel, uidPin = uidPin)
+    }
+
+    private fun parseDecisionFallback(rawDecision: String): String? {
+        if (rawDecision.isBlank()) return null
+        return runCatching {
+            val obj = JSONObject(rawDecision)
+            firstNonBlankString(obj, "decision", "status", "action", "result")
+        }.getOrNull()
+    }
+
+    private fun firstNonBlankString(json: JSONObject, vararg keys: String): String? {
+        for (key in keys) {
+            if (json.has(key) && !json.isNull(key)) {
+                val value = json.optString(key, "").trim()
+                if (value.isNotEmpty() && !value.equals("null", ignoreCase = true)) {
+                    return value
+                }
+            }
+        }
+        return null
+    }
+
+    private fun readTextBounded(file: File, tailLines: Int?): String {
+        if (!file.exists() || !file.isFile || !file.canRead()) return ""
+        return runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            val sliced = if (tailLines != null) {
+                val lines = raw.lines()
+                if (lines.size > tailLines) {
+                    "... (${lines.size - tailLines} earlier lines omitted)\n" +
+                        lines.takeLast(tailLines).joinToString("\n")
+                } else {
+                    raw
+                }
+            } else {
+                raw
+            }
+            if (sliced.length > GuidedBridgeConstants.MAX_TEXT_PREVIEW_CHARS) {
+                sliced.take(GuidedBridgeConstants.MAX_TEXT_PREVIEW_CHARS) + "\n... (truncated)"
+            } else {
+                sliced
+            }
+        }.getOrDefault("")
+    }
+
+    private fun buildDisconnectedState(
+        hasPermission: Boolean,
+        bridgeDirPath: String,
+        lastRefreshedAt: String,
+        detail: String
+    ): GuidedBridgeState {
+        val layers = buildToolLayers(
+            dataSourceStatus = DataSourceStatus.DISCONNECTED,
+            lastStep = "DISCONNECTED",
+            approvalId = "—",
+            targetFiles = emptyList(),
+            executedScripts = defaultToolScripts(),
+            androidSrcCount = 0,
+            ipcConfig = IpcRuntimeConfig()
+        )
+        return GuidedBridgeState(
+            packageName = GuidedBridgeConstants.PACKAGE_ID,
+            isReadOnly = true,
+            dataSourceStatus = DataSourceStatus.DISCONNECTED,
+            hasStoragePermission = hasPermission,
+            showMockPreview = false,
+            bridgeDirectoryPath = bridgeDirPath,
+            lastStep = "DISCONNECTED",
+            approvalId = "—",
+            taskSummary = "Live data unavailable. Waiting for storage permission and bridge.py artifacts.",
+            decisionStatus = "OFFLINE",
+            targetFiles = emptyList(),
+            executedToolScripts = defaultToolScripts(),
+            updatedAt = "—",
+            lastRefreshedAt = lastRefreshedAt,
+            ipcConfig = IpcRuntimeConfig(),
+            toolLayers = layers,
+            artifacts = trackedArtifactNames.map {
+                ArtifactFileStatus(it, exists = false, sizeBytes = 0L, lastModifiedLabel = "Unavailable")
+            },
+            androidSrcFiles = emptyList(),
+            sessionLogExcerpt = "No live session_log.md loaded.",
+            latestPatchDiffExcerpt = "No live latest_patch.diff loaded.",
+            promptForClaudeExcerpt = "No live prompt_for_claude.txt loaded.",
+            rawStateJson = "{\n  \"status\": \"DISCONNECTED\",\n  \"read_only\": true\n}",
+            statusDetail = detail
+        )
+    }
+
+    private fun buildMockState(
+        hasPermission: Boolean,
+        lastRefreshedAt: String,
+        detail: String
+    ): GuidedBridgeState {
+        val mockJson = """
+            {
+              "step": "prepare",
+              "approval_id": "APR-MOCK-20261209-01",
+              "status": "AWAITING_APPLY_YES",
+              "task": "[MOCK] Tambah ringkasan status ke workspace/contoh.txt",
+              "targets": [
+                "workspace/contoh.txt"
+              ],
+              "scripts": [
+                "bridge.py",
+                "scripts/build_android_termux.sh",
+                "android-app/"
+              ],
+              "updated_at": "2026-12-09T15:30:00Z",
+              "ipc": {
+                "channel": "${GuidedBridgeConstants.DEFAULT_IPC_CHANNEL}",
+                "uid_pin": ${GuidedBridgeConstants.DEFAULT_UID_PIN}
+              }
+            }
+        """.trimIndent()
+
+        val mockAndroidSrc = listOf(
+            AndroidSrcFileEntry(
+                relativePath = "org/agenticai/zero/MainActivity.kt",
+                sizeBytes = 2480L,
+                lastModifiedLabel = "Mock Preview",
+                contentPreview = """
+                    // [MOCK PREVIEW] android_src/org/agenticai/zero/MainActivity.kt
+                    package org.agenticai.zero
+
+                    class MainActivity : ComponentActivity() {
+                        // Checks storage access & hosts GuidedBridgeAllInOne
+                    }
+                """.trimIndent()
+            ),
+            AndroidSrcFileEntry(
+                relativePath = "scripts/build_android_termux.sh",
+                sizeBytes = 910L,
+                lastModifiedLabel = "Mock Preview",
+                contentPreview = """
+                    #!/data/data/com.termux/files/usr/bin/bash
+                    # [MOCK PREVIEW] Termux preflight & CI handoff script
+                    echo "Building via .github/workflows/build-android-apk.yml"
+                """.trimIndent()
+            )
+        )
+
+        val layers = buildToolLayers(
+            dataSourceStatus = DataSourceStatus.MOCK,
+            lastStep = "prepare (MOCK)",
+            approvalId = "APR-MOCK-20261209-01",
+            targetFiles = listOf("workspace/contoh.txt"),
+            executedScripts = defaultToolScripts(),
+            androidSrcCount = mockAndroidSrc.size,
+            ipcConfig = IpcRuntimeConfig()
+        )
+
+        return GuidedBridgeState(
+            packageName = GuidedBridgeConstants.PACKAGE_ID,
+            isReadOnly = true,
+            dataSourceStatus = DataSourceStatus.MOCK,
+            hasStoragePermission = hasPermission,
+            showMockPreview = true,
+            bridgeDirectoryPath = GuidedBridgeConstants.SHARED_DIR_PATH,
+            lastStep = "prepare (MOCK)",
+            approvalId = "APR-MOCK-20261209-01",
+            taskSummary = "[MOCK PREVIEW] Tambah ringkasan status ke workspace/contoh.txt — not actual Termux data.",
+            decisionStatus = "AWAITING_APPLY_YES",
+            targetFiles = listOf("workspace/contoh.txt"),
+            executedToolScripts = defaultToolScripts(),
+            updatedAt = "2026-12-09T15:30:00Z",
+            lastRefreshedAt = lastRefreshedAt,
+            ipcConfig = IpcRuntimeConfig(),
+            toolLayers = layers,
+            artifacts = trackedArtifactNames.map {
+                ArtifactFileStatus(it, exists = false, sizeBytes = 0L, lastModifiedLabel = "Mock Preview")
+            },
+            androidSrcFiles = mockAndroidSrc,
+            sessionLogExcerpt = """
+                # AAZ Guided Bridge Session Log [MOCK]
+                - [15:29:41] `prepare`: validated path `workspace/contoh.txt`
+                - [15:29:42] generated approval_id `APR-MOCK-20261209-01`
+                - [15:29:42] synced preview artifacts -> /storage/emulated/0/guided_bridge/
+                - Waiting for `python3 bridge.py apply --yes` in Termux
+            """.trimIndent(),
+            latestPatchDiffExcerpt = """
+                --- a/workspace/contoh.txt
+                +++ b/workspace/contoh.txt
+                @@ -1,2 +1,4 @@
+                 AAZ Workspace Sample
+                -Status: pending
+                +Status: prepared via bridge.py
+                +Approval: APR-MOCK-20261209-01
+            """.trimIndent(),
+            promptForClaudeExcerpt = """
+                [MOCK PROMPT EXCERPT]
+                Task: Update workspace/contoh.txt safely inside workspace/
+                Approval ID: APR-MOCK-20261209-01
+                Run `python3 bridge.py apply --yes` in Termux after review.
+            """.trimIndent(),
+            rawStateJson = mockJson,
+            statusDetail = detail
+        )
+    }
+
+    private fun formatTimestamp(epochMillis: Long): String {
+        if (epochMillis <= 0L) return "—"
+        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(epochMillis))
+    }
+}
+
+class GuidedBridgeViewModel : ViewModel() {
+    private val _uiState = MutableStateFlow(GuidedBridgeState())
+    val uiState: StateFlow<GuidedBridgeState> = _uiState.asStateFlow()
+
+    fun refresh(hasPermission: Boolean) {
+        val useMock = _uiState.value.showMockPreview
+        _uiState.update { it.copy(isRefreshing = true, hasStoragePermission = hasPermission) }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                GuidedBridgeStorageReader.loadSnapshot(
+                    hasPermission = hasPermission,
+                    preferMockFallback = useMock
+                )
+            }
+            _uiState.value = loaded.copy(isRefreshing = false)
+        }
+    }
+
+    fun setMockPreviewEnabled(enabled: Boolean, hasPermission: Boolean) {
+        _uiState.update { it.copy(showMockPreview = enabled, isRefreshing = true) }
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                GuidedBridgeStorageReader.loadSnapshot(
+                    hasPermission = hasPermission,
+                    preferMockFallback = enabled
+                )
+            }
+            _uiState.value = loaded.copy(isRefreshing = false)
+        }
+    }
+}
+
+@Composable
+fun GuidedBridgeAllInOne(
+    viewModel: GuidedBridgeViewModel,
+    hasStoragePermission: Boolean,
+    onRequestStoragePermission: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    GuidedBridgeDashboardScreen(
+        state = state,
+        hasStoragePermission = hasStoragePermission,
+        onRefreshClick = { viewModel.refresh(hasStoragePermission) },
+        onGrantPermissionClick = onRequestStoragePermission,
+        onToggleMockFallback = { enableMock ->
+            viewModel.setMockPreviewEnabled(enableMock, hasStoragePermission)
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+fun GuidedBridgeDashboardScreen(
+    state: GuidedBridgeState,
+    hasStoragePermission: Boolean,
+    onRefreshClick: () -> Unit,
+    onGrantPermissionClick: () -> Unit,
+    onToggleMockFallback: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedTab by rememberSaveable { mutableStateOf(ArtifactTab.SESSION_LOG) }
+    var selectedAndroidSrcIndex by rememberSaveable { mutableStateOf(0) }
+    val colorScheme = MaterialTheme.colorScheme
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing
+    ) { innerPadding ->
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            val isWide = maxWidth >= 680.dp
+
+            LazyColumn(
+                modifier = Modifier
+                    .widthIn(max = 840.dp)
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item {
+                    DashboardHeroHeader(
+                        state = state,
+                        onRefreshClick = onRefreshClick
+                    )
+                }
+
+                if (!hasStoragePermission || state.dataSourceStatus != DataSourceStatus.LIVE) {
+                    item {
+                        ConnectionFallbackBanner(
+                            state = state,
+                            hasStoragePermission = hasStoragePermission,
+                            onGrantPermissionClick = onGrantPermissionClick,
+                            onToggleMockFallback = onToggleMockFallback
+                        )
+                    }
+                }
+
+                item {
+                    TelemetrySummarySection(
+                        state = state,
+                        isWide = isWide
+                    )
+                }
+
+                item {
+                    MainToolLayersSection(layers = state.toolLayers)
+                }
+
+                item {
+                    TargetFilesAndArtifactsCard(
+                        state = state,
+                        onOpenArtifactTab = { tab -> selectedTab = tab }
+                    )
+                }
+
+                item {
+                    ArtifactExcerptInspectorCard(
+                        state = state,
+                        selectedTab = selectedTab,
+                        selectedAndroidSrcIndex = selectedAndroidSrcIndex,
+                        onSelectTab = { selectedTab = it },
+                        onSelectAndroidSrcIndex = { selectedAndroidSrcIndex = it }
+                    )
+                }
+
+                item {
+                    IpcConfigFooterCard(
+                        ipcConfig = state.ipcConfig,
+                        bridgeDirPath = state.bridgeDirectoryPath,
+                        lastRefreshedAt = state.lastRefreshedAt
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DashboardHeroHeader(
+    state: GuidedBridgeState,
+    onRefreshClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val statusColor = when (state.dataSourceStatus) {
+        DataSourceStatus.LIVE -> colorScheme.secondary
+        DataSourceStatus.MOCK -> colorScheme.tertiary
+        DataSourceStatus.DISCONNECTED -> colorScheme.error
+    }
+    val statusContainer = when (state.dataSourceStatus) {
+        DataSourceStatus.LIVE -> colorScheme.secondaryContainer
+        DataSourceStatus.MOCK -> colorScheme.tertiaryContainer
+        DataSourceStatus.DISCONNECTED -> colorScheme.errorContainer
+    }
+    val statusLabel = when (state.dataSourceStatus) {
+        DataSourceStatus.LIVE -> stringResource(R.string.status_live)
+        DataSourceStatus.MOCK -> stringResource(R.string.status_mock)
+        DataSourceStatus.DISCONNECTED -> stringResource(R.string.status_disconnected)
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            colorScheme.surface,
+                            colorScheme.primaryContainer.copy(alpha = 0.25f)
+                        )
+                    )
+                )
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = colorScheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.app_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Button(
+                    onClick = onRefreshClick,
+                    enabled = !state.isRefreshing,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("refresh_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    if (state.isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(R.string.action_refresh),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_refresh),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StatusBadgePill(
+                    text = statusLabel,
+                    containerColor = statusContainer,
+                    contentColor = statusColor,
+                    leadingDot = true,
+                    dotColor = statusColor
+                )
+                StatusBadgePill(
+                    text = stringResource(R.string.read_only_badge),
+                    containerColor = colorScheme.surfaceVariant,
+                    contentColor = colorScheme.primary,
+                    icon = Icons.Filled.Lock
+                )
+                StatusBadgePill(
+                    text = state.packageName,
+                    containerColor = colorScheme.surfaceVariant,
+                    contentColor = colorScheme.onSurfaceVariant,
+                    icon = Icons.Filled.Terminal
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusBadgePill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    icon: ImageVector? = null,
+    leadingDot: Boolean = false,
+    dotColor: Color = contentColor
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.25f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingDot) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ConnectionFallbackBanner(
+    state: GuidedBridgeState,
+    hasStoragePermission: Boolean,
+    onGrantPermissionClick: () -> Unit,
+    onToggleMockFallback: (Boolean) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isMock = state.dataSourceStatus == DataSourceStatus.MOCK
+    val accentColor = if (isMock) colorScheme.tertiary else colorScheme.error
+    val containerColor = if (isMock) colorScheme.tertiaryContainer else colorScheme.errorContainer
+    val title = when {
+        !hasStoragePermission -> "Storage Access Required"
+        isMock -> "Mock Fallback Mode (Not Live Data)"
+        else -> "Waiting for Termux Bridge Sync"
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = containerColor.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (!hasStoragePermission) Icons.Filled.FolderOff else Icons.Filled.Warning,
+                    contentDescription = title,
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colorScheme.onSurface
+                )
+            }
+
+            Text(
+                text = state.statusDetail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurfaceVariant
+            )
+
+            if (hasStoragePermission && !isMock) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colorScheme.surface.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "Termux: python3 bridge.py prepare \"Update file\" workspace/contoh.txt",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.primary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!hasStoragePermission) {
+                    Button(
+                        onClick = onGrantPermissionClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("grant_permission_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Security,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = stringResource(R.string.action_grant_permission))
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { onToggleMockFallback(!state.showMockPreview) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("toggle_mock_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.6f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Visibility,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (state.showMockPreview) {
+                            stringResource(R.string.action_show_disconnected)
+                        } else {
+                            stringResource(R.string.action_use_mock)
+                        },
+                        color = colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetrySummarySection(
+    state: GuidedBridgeState,
+    isWide: Boolean
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (isWide) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TelemetryMetricCard(
+                    title = stringResource(R.string.label_last_step),
+                    value = state.lastStep,
+                    subtitle = "Decision: ${state.decisionStatus}",
+                    icon = Icons.Filled.Terminal,
+                    accent = colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                TelemetryMetricCard(
+                    title = stringResource(R.string.label_approval_id),
+                    value = state.approvalId,
+                    subtitle = "Updated: ${state.updatedAt}",
+                    icon = Icons.Outlined.Key,
+                    accent = colorScheme.secondary,
+                    useMonospaceValue = true,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            TelemetryMetricCard(
+                title = stringResource(R.string.label_last_step),
+                value = state.lastStep,
+                subtitle = "Decision: ${state.decisionStatus}",
+                icon = Icons.Filled.Terminal,
+                accent = colorScheme.primary,
+                modifier = Modifier.fillMaxWidth()
+            )
+            TelemetryMetricCard(
+                title = stringResource(R.string.label_approval_id),
+                value = state.approvalId,
+                subtitle = "Updated: ${state.updatedAt}",
+                icon = Icons.Outlined.Key,
+                accent = colorScheme.secondary,
+                useMonospaceValue = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Description,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.label_task_summary),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                SelectionContainer {
+                    Text(
+                        text = state.taskSummary,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = colorScheme.onSurface
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryMetricCard(
+    title: String,
+    value: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    useMonospaceValue: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accent.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            SelectionContainer {
+                Text(
+                    text = value,
+                    style = if (useMonospaceValue) {
+                        MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        MaterialTheme.typography.titleLarge
+                    },
+                    color = colorScheme.onSurface
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Schedule,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MainToolLayersSection(layers: List<ToolLayerDescriptor>) {
+    val colorScheme = MaterialTheme.colorScheme
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        modifier = Modifier.testTag("main_layers_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Layers,
+                    contentDescription = "Layer Utama Tool AAZ",
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Layer Utama & Arsitektur Tool AAZ",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colorScheme.onSurface
+                )
+            }
+
+            layers.forEachIndexed { index, layer ->
+                val accent = when (index) {
+                    0 -> colorScheme.primary
+                    1 -> colorScheme.secondary
+                    else -> colorScheme.tertiary
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = layer.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colorScheme.onSurface
+                                )
+                                Text(
+                                    text = layer.roleLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = accent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = layer.statusBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = layer.description,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colorScheme.onSurfaceVariant
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            layer.entryPoints.forEach { entry ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = colorScheme.surface.copy(alpha = 0.9f),
+                                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = entry,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TargetFilesAndArtifactsCard(
+    state: GuidedBridgeState,
+    onOpenArtifactTab: (ArtifactTab) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AccountTree,
+                    contentDescription = null,
+                    tint = colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Kode & Artefak yang Dijalankan Tool",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colorScheme.onSurface
+                )
+            }
+
+            if (state.targetFiles.isNotEmpty()) {
+                Text(
+                    text = "Target Workspace Aktif",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.targetFiles.forEach { target ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = target,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "No target paths reported in state.json (all bridge.py edits remain confined to workspace/).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text(
+                text = "Skrip & Direktori Proyek Tool",
+                style = MaterialTheme.typography.titleSmall,
+                color = colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.executedToolScripts.forEach { scriptPath ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = scriptPath,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.4f))
+
+            Text(
+                text = "${stringResource(R.string.label_artifacts)} (Ketuk untuk pratinjau read-only)",
+                style = MaterialTheme.typography.titleSmall,
+                color = colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.artifacts.forEach { artifact ->
+                    val targetTab = when (artifact.fileName) {
+                        GuidedBridgeConstants.FILE_SESSION_LOG -> ArtifactTab.SESSION_LOG
+                        GuidedBridgeConstants.FILE_LATEST_PATCH -> ArtifactTab.LATEST_PATCH
+                        GuidedBridgeConstants.FILE_PROMPT_CLAUDE -> ArtifactTab.PROMPT_FOR_CLAUDE
+                        GuidedBridgeConstants.FILE_STATE_JSON -> ArtifactTab.STATE_JSON
+                        else -> null
+                    }
+                    val chipColor = if (artifact.exists) colorScheme.secondary else colorScheme.onSurfaceVariant
+                    val bgColor = if (artifact.exists) {
+                        colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                    } else {
+                        colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = bgColor,
+                        border = BorderStroke(1.dp, chipColor.copy(alpha = 0.3f)),
+                        modifier = if (targetTab != null) {
+                            Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable { onOpenArtifactTab(targetTab) }
+                        } else {
+                            Modifier
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (artifact.exists) Icons.Filled.CheckCircle else Icons.Filled.Code,
+                                contentDescription = null,
+                                tint = chipColor,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (artifact.exists) {
+                                    "${artifact.fileName} (${artifact.sizeBytes} B)"
+                                } else {
+                                    artifact.fileName
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = chipColor
+                            )
+                        }
+                    }
+                }
+
+                val hasAndroidSrc = state.androidSrcFiles.isNotEmpty()
+                val srcColor = if (hasAndroidSrc) colorScheme.primary else colorScheme.onSurfaceVariant
+                val srcBg = if (hasAndroidSrc) {
+                    colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = srcBg,
+                    border = BorderStroke(1.dp, srcColor.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { onOpenArtifactTab(ArtifactTab.ANDROID_SRC) }
+                        .testTag("artifact_android_src_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = null,
+                            tint = srcColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "android_src/ (${state.androidSrcFiles.size} file)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = srcColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtifactExcerptInspectorCard(
+    state: GuidedBridgeState,
+    selectedTab: ArtifactTab,
+    selectedAndroidSrcIndex: Int,
+    onSelectTab: (ArtifactTab) -> Unit,
+    onSelectAndroidSrcIndex: (Int) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val safeSrcIndex = selectedAndroidSrcIndex.coerceIn(
+        0,
+        (state.androidSrcFiles.size - 1).coerceAtLeast(0)
+    )
+    val activeSrcFile = state.androidSrcFiles.getOrNull(safeSrcIndex)
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Code & Artifact Inspector (Read-Only)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colorScheme.onSurface
+                )
+                Text(
+                    text = if (selectedTab == ArtifactTab.ANDROID_SRC && activeSrcFile != null) {
+                        activeSrcFile.relativePath
+                    } else {
+                        selectedTab.fileName
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ArtifactTab.entries.forEach { tab ->
+                    val isSelected = tab == selectedTab
+                    val labelText = if (tab == ArtifactTab.ANDROID_SRC) {
+                        "android_src (${state.androidSrcFiles.size})"
+                    } else {
+                        tab.label
+                    }
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { onSelectTab(tab) },
+                        label = {
+                            Text(
+                                text = labelText,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tab_${tab.name.lowercase()}"),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colorScheme.primaryContainer,
+                            selectedLabelColor = colorScheme.onPrimaryContainer
+                        )
+                    )
+                }
+            }
+
+            if (selectedTab == ArtifactTab.ANDROID_SRC && state.androidSrcFiles.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.androidSrcFiles.forEachIndexed { index, entry ->
+                        val selected = index == safeSrcIndex
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectAndroidSrcIndex(index) },
+                            label = {
+                                Text(
+                                    text = "${entry.relativePath} (${entry.sizeBytes} B)",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = colorScheme.secondaryContainer,
+                                selectedLabelColor = colorScheme.onSecondaryContainer
+                            )
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                    .border(
+                        width = 1.dp,
+                        color = colorScheme.outline.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .padding(14.dp)
+            ) {
+                Crossfade(
+                    targetState = selectedTab to safeSrcIndex,
+                    label = "artifact_tab_crossfade"
+                ) { (activeTab, srcIdx) ->
+                    val tabText = when (activeTab) {
+                        ArtifactTab.SESSION_LOG -> state.sessionLogExcerpt
+                        ArtifactTab.LATEST_PATCH -> state.latestPatchDiffExcerpt
+                        ArtifactTab.PROMPT_FOR_CLAUDE -> state.promptForClaudeExcerpt
+                        ArtifactTab.STATE_JSON -> state.rawStateJson
+                        ArtifactTab.ANDROID_SRC -> {
+                            state.androidSrcFiles.getOrNull(srcIdx)?.contentPreview
+                                ?: "Belum ada snapshot berkas di ${state.bridgeDirectoryPath}/android_src/."
+                        }
+                    }
+                    SelectionContainer {
+                        if (activeTab == ArtifactTab.LATEST_PATCH) {
+                            DiffHighlightedText(
+                                diffText = tabText,
+                                addColor = colorScheme.secondary,
+                                removeColor = colorScheme.error,
+                                hunkColor = colorScheme.primary,
+                                defaultColor = colorScheme.onSurface
+                            )
+                        } else {
+                            Text(
+                                text = tabText.ifBlank { "No content available." },
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp
+                                ),
+                                color = colorScheme.onSurface,
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiffHighlightedText(
+    diffText: String,
+    addColor: Color,
+    removeColor: Color,
+    hunkColor: Color,
+    defaultColor: Color
+) {
+    val styled = buildAnnotatedString {
+        diffText.ifBlank { "No diff content available." }.lines().forEachIndexed { index, line ->
+            if (index > 0) append("\n")
+            val lineColor = when {
+                line.startsWith("+") && !line.startsWith("+++") -> addColor
+                line.startsWith("-") && !line.startsWith("---") -> removeColor
+                line.startsWith("@@") || line.startsWith("diff ") -> hunkColor
+                else -> defaultColor
+            }
+            withStyle(SpanStyle(color = lineColor)) {
+                append(line)
+            }
+        }
+    }
+    Text(
+        text = styled,
+        style = MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontSize = 12.sp,
+            lineHeight = 18.sp
+        ),
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    )
+}
+
+@Composable
+private fun IpcConfigFooterCard(
+    ipcConfig: IpcRuntimeConfig,
+    bridgeDirPath: String,
+    lastRefreshedAt: String
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Hub,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.label_ipc_config),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colorScheme.onSurface
+                )
+            }
+
+            IpcKeyValueRow(
+                icon = Icons.Outlined.Tune,
+                label = "Abstract Channel",
+                value = ipcConfig.channelName
+            )
+            IpcKeyValueRow(
+                icon = Icons.Outlined.Key,
+                label = "UID Pin",
+                value = if (ipcConfig.isUidPinEnabled) {
+                    "${ipcConfig.uidPin} (Active)"
+                } else {
+                    "${ipcConfig.uidPin} (Disabled by default)"
+                }
+            )
+            IpcKeyValueRow(
+                icon = Icons.Outlined.Description,
+                label = "Bridge Directory",
+                value = bridgeDirPath
+            )
+            IpcKeyValueRow(
+                icon = Icons.Outlined.Schedule,
+                label = "Last Refreshed",
+                value = lastRefreshedAt
+            )
+        }
+    }
+}
+
+@Composable
+private fun IpcKeyValueRow(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            color = colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}

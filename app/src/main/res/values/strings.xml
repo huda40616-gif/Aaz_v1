@@ -17,9 +17,13 @@
     <string name="label_artifacts">Shared Artifacts</string>
     <string name="title_prompt_composer">Tempat Perintah / Prompt</string>
     <string name="hint_prompt_input">Tulis perintah atau prompt untuk bridge.py di sini...</string>
-    <string name="action_save_prompt">Simpan Prompt</string>
+    <string name="label_target_input">Target Berkas (Opsional)</string>
+    <string name="hint_target_input">workspace/contoh.txt</string>
+    <string name="action_save_prompt">Kirim / Simpan Perintah</string>
+    <string name="status_waiting_bridge">Menunggu eksekusi jembatan AAZ...</string>
     <string name="action_copy_command">Salin Perintah</string>
     <string name="title_response_panel">Tempat Jawaban / Output</string>
+    <string name="label_auto_refresh">Auto-Refresh (3 dtk)</string>
     <string name="action_copy_response">Salin Jawaban</string>
     <string name="action_clear_view">Bersihkan Tampilan</string>
 </resources>

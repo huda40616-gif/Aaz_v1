@@ -1,6 +1,13 @@
 package org.agenticai.zero
 
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,6 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GuidedBridgeUnitTest {
@@ -27,6 +35,7 @@ class GuidedBridgeUnitTest {
 
         val saveResult = GuidedBridgeStorageReader.savePromptToBridge(
             promptText = "Test prompt",
+            targetText = "workspace/contoh.txt",
             hasPermission = false,
             alsoUpdatePromptForClaude = true,
             bridgeDirPath = "/nonexistent/guided_bridge"
@@ -35,18 +44,22 @@ class GuidedBridgeUnitTest {
     }
 
     @Test
-    fun `saves inbox_prompt and prompt_for_claude and reads response_md with fallback`() {
+    fun `writes optional target line to inbox_prompt and resolves response fallbacks`() {
         val tempDir = createTempDirCompat()
         try {
             val saveResult = GuidedBridgeStorageReader.savePromptToBridge(
                 promptText = "Tambahkan baris keempat baris_keempat pada contoh.txt",
+                targetText = "workspace/contoh.txt",
                 hasPermission = true,
                 alsoUpdatePromptForClaude = true,
                 bridgeDirPath = tempDir.absolutePath
             )
             assertTrue(saveResult.success)
-            assertEquals("Tambahkan baris keempat baris_keempat pada contoh.txt", File(tempDir, "inbox_prompt.txt").readText().trim())
-            assertEquals("Tambahkan baris keempat baris_keempat pada contoh.txt", File(tempDir, "prompt_for_claude.txt").readText().trim())
+            assertTrue(saveResult.message.contains("Menunggu eksekusi jembatan AAZ..."))
+
+            val expectedPayload = "Tambahkan baris keempat baris_keempat pada contoh.txt\ntarget: workspace/contoh.txt"
+            assertEquals(expectedPayload, File(tempDir, "inbox_prompt.txt").readText().trim())
+            assertEquals(expectedPayload, File(tempDir, "prompt_for_claude.txt").readText().trim())
 
             File(tempDir, "state.json").writeText(
                 """
@@ -58,17 +71,29 @@ class GuidedBridgeUnitTest {
                 """.trimIndent()
             )
             File(tempDir, "session_log.md").writeText("- applied patch via bridge.py apply --yes")
-            File(tempDir, "latest_answer.txt").writeText("Jawaban dari latest_answer.txt")
 
+            // Fallback to state.json & session_log.md when response.md & latest_answer.txt are absent
+            val stateAndLogFallback = GuidedBridgeStorageReader.loadSnapshot(
+                hasPermission = true,
+                preferMockFallback = false,
+                bridgeDirPath = tempDir.absolutePath
+            )
+            assertEquals(DataSourceStatus.LIVE, stateAndLogFallback.dataSourceStatus)
+            assertEquals("state.json & session_log.md (fallback)", stateAndLogFallback.responseSourceFile)
+            assertTrue(stateAndLogFallback.responseText.contains("Step: Step 5"))
+            assertTrue(stateAndLogFallback.responseText.contains("applied patch via bridge.py apply --yes"))
+
+            // Fallback to latest_answer.txt when response.md is absent
+            File(tempDir, "latest_answer.txt").writeText("Jawaban dari latest_answer.txt")
             val fallbackAnswerState = GuidedBridgeStorageReader.loadSnapshot(
                 hasPermission = true,
                 preferMockFallback = false,
                 bridgeDirPath = tempDir.absolutePath
             )
-            assertEquals(DataSourceStatus.LIVE, fallbackAnswerState.dataSourceStatus)
             assertEquals("Jawaban dari latest_answer.txt", fallbackAnswerState.responseText)
             assertEquals("latest_answer.txt (fallback)", fallbackAnswerState.responseSourceFile)
 
+            // Primary response.md takes precedence once available
             File(tempDir, "response.md").writeText("# Jawaban Utama\nBerhasil diterapkan.")
             val primaryResponseState = GuidedBridgeStorageReader.loadSnapshot(
                 hasPermission = true,
@@ -80,6 +105,44 @@ class GuidedBridgeUnitTest {
             assertEquals("Step 5", primaryResponseState.lastStep)
             assertEquals("f2275ba5-1a65-45cb-ad1d-d6c29462584c", primaryResponseState.approvalId)
         } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `viewmodel sets waiting state on submit and clears waiting when response arrives`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val tempDir = createTempDirCompat()
+        try {
+            val viewModel = GuidedBridgeViewModel(
+                bridgeDirPath = tempDir.absolutePath,
+                ioDispatcher = dispatcher
+            )
+            viewModel.updatePromptInput("Periksa status workspace")
+            viewModel.updateTargetInput("workspace/contoh.txt")
+            viewModel.savePrompt(hasPermission = true)
+            advanceUntilIdle()
+
+            val waitingState = viewModel.uiState.value
+            assertTrue(waitingState.isWaitingBridgeExecution)
+            assertTrue(waitingState.promptActionFeedback?.contains("Menunggu eksekusi jembatan AAZ...") == true)
+            assertEquals(
+                "Periksa status workspace\ntarget: workspace/contoh.txt",
+                File(tempDir, "inbox_prompt.txt").readText().trim()
+            )
+
+            // Simulate Termux daemon producing response.md
+            File(tempDir, "response.md").writeText("Eksekusi selesai oleh bridge.py")
+            viewModel.refresh(hasPermission = true, isAutoRefresh = true)
+            advanceUntilIdle()
+
+            val completedState = viewModel.uiState.value
+            assertFalse(completedState.isWaitingBridgeExecution)
+            assertEquals("Eksekusi selesai oleh bridge.py", completedState.responseText)
+            assertEquals("response.md", completedState.responseSourceFile)
+        } finally {
+            Dispatchers.resetMain()
             tempDir.deleteRecursively()
         }
     }

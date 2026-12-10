@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.Layers
@@ -61,6 +62,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -70,6 +72,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,8 +81,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -243,20 +248,21 @@ object GuidedBridgeStorageReader {
             }
         }
 
-        val bridgeDir = File(bridgeDirPath)
+        val bridgeDir = resolveBridgeDirectory(bridgeDirPath)
+        val resolvedDirPath = bridgeDir.absolutePath
         if (!bridgeDir.exists() || !bridgeDir.isDirectory) {
             return if (preferMockFallback) {
                 buildMockState(
                     hasPermission = true,
                     lastRefreshedAt = nowLabel,
-                    detail = "MOCK FALLBACK ACTIVE: Directory $bridgeDirPath not found yet. Run bridge.py in Termux first."
+                    detail = "MOCK FALLBACK ACTIVE: Directory $resolvedDirPath not found yet. Run bridge.py in Termux first."
                 )
             } else {
                 buildDisconnectedState(
                     hasPermission = true,
-                    bridgeDirPath = bridgeDirPath,
+                    bridgeDirPath = resolvedDirPath,
                     lastRefreshedAt = nowLabel,
-                    detail = "Directory $bridgeDirPath was not found. Run bridge.py prepare in Termux to initialize artifacts."
+                    detail = "Directory $resolvedDirPath was not found. Run bridge.py prepare in Termux to initialize artifacts."
                 )
             }
         }
@@ -371,19 +377,16 @@ object GuidedBridgeStorageReader {
             )
         }
 
-        val lastStep = firstNonBlankString(
-            json,
-            "last_step", "step", "current_step", "phase", "command"
-        ) ?: "prepare"
+        val lastStep = parseStepLabel(json)
 
         val approvalId = firstNonBlankString(
             json,
-            "approval_id", "approvalId", "latest_approval_id"
+            "last_approval_id", "approval_id", "approvalId", "latest_approval_id"
         ) ?: "NONE"
 
         val taskSummary = firstNonBlankString(
             json,
-            "task", "task_summary", "summary", "description", "goal"
+            "last_task", "task", "task_summary", "summary", "description", "goal"
         ) ?: "No task summary recorded in state.json."
 
         val decisionFromState = firstNonBlankString(
@@ -391,14 +394,18 @@ object GuidedBridgeStorageReader {
             "decision", "status", "approval_status", "state"
         )
         val decisionFromFile = parseDecisionFallback(rawDecision)
-        val decisionStatus = decisionFromFile ?: decisionFromState ?: "PREPARED"
+        val decisionStatus = decisionFromFile
+            ?: decisionFromState
+            ?: inferDecisionFromLogs(logExcerpt, diffExcerpt)
 
         val updatedAt = firstNonBlankString(
             json,
             "updated_at", "timestamp", "last_updated", "created_at"
         ) ?: formatTimestamp(stateFile.lastModified())
 
-        val targetFiles = extractTargetFiles(json)
+        val targetFiles = extractTargetFiles(json).ifEmpty {
+            extractTargetsFromDiff(diffExcerpt)
+        }
         val executedScripts = extractExecutedScripts(json)
         val ipcConfig = extractIpcConfig(json)
         val layers = buildToolLayers(
@@ -417,7 +424,7 @@ object GuidedBridgeStorageReader {
             dataSourceStatus = DataSourceStatus.LIVE,
             hasStoragePermission = true,
             showMockPreview = false,
-            bridgeDirectoryPath = bridgeDirPath,
+            bridgeDirectoryPath = resolvedDirPath,
             lastStep = lastStep,
             approvalId = approvalId,
             taskSummary = taskSummary,
@@ -434,8 +441,67 @@ object GuidedBridgeStorageReader {
             latestPatchDiffExcerpt = diffExcerpt.ifBlank { "latest_patch.diff is empty or not synced yet." },
             promptForClaudeExcerpt = promptExcerpt.ifBlank { "prompt_for_claude.txt is empty or not synced yet." },
             rawStateJson = runCatching { json.toString(2) }.getOrDefault(rawState),
-            statusDetail = "Synchronized read-only snapshot from $bridgeDirPath."
+            statusDetail = "Synchronized read-only snapshot from $resolvedDirPath."
         )
+    }
+
+    private fun resolveBridgeDirectory(requestedPath: String): File {
+        val primary = File(requestedPath)
+        if (primary.exists() && primary.isDirectory) return primary
+        if (requestedPath == GuidedBridgeConstants.SHARED_DIR_PATH) {
+            val envDir = runCatching {
+                File(Environment.getExternalStorageDirectory(), "guided_bridge")
+            }.getOrNull()
+            if (envDir != null && envDir.exists() && envDir.isDirectory) {
+                return envDir
+            }
+        }
+        return primary
+    }
+
+    private fun parseStepLabel(json: JSONObject): String {
+        val stepKeys = listOf("step", "last_step", "current_step", "phase", "command")
+        for (key in stepKeys) {
+            if (json.has(key) && !json.isNull(key)) {
+                val raw = json.opt(key)
+                if (raw is Number) {
+                    return "Step ${raw.toInt()}"
+                }
+                val text = raw?.toString()?.trim().orEmpty()
+                if (text.isNotEmpty() && !text.equals("null", ignoreCase = true)) {
+                    val asInt = text.toIntOrNull()
+                    return if (asInt != null) "Step $asInt" else text
+                }
+            }
+        }
+        return "Step 0"
+    }
+
+    private fun inferDecisionFromLogs(logExcerpt: String, diffExcerpt: String): String {
+        val lowerLog = logExcerpt.lowercase(Locale.US)
+        return when {
+            lowerLog.contains("apply --yes") || lowerLog.contains("applied") -> "APPLIED"
+            lowerLog.contains("prepare") || diffExcerpt.isNotBlank() -> "SYNCED"
+            else -> "LIVE"
+        }
+    }
+
+    private fun extractTargetsFromDiff(diffExcerpt: String): List<String> {
+        if (diffExcerpt.isBlank()) return emptyList()
+        val found = linkedSetOf<String>()
+        diffExcerpt.lines().forEach { line ->
+            when {
+                line.startsWith("+++ b/") -> {
+                    val path = line.removePrefix("+++ b/").trim()
+                    if (path.isNotEmpty() && path != "/dev/null") found.add(path)
+                }
+                line.startsWith("--- a/") -> {
+                    val path = line.removePrefix("--- a/").trim()
+                    if (path.isNotEmpty() && path != "/dev/null") found.add(path)
+                }
+            }
+        }
+        return found.toList()
     }
 
     private fun scanAndroidSrcFiles(androidSrcDir: File): List<AndroidSrcFileEntry> {
@@ -686,23 +752,9 @@ object GuidedBridgeStorageReader {
     ): GuidedBridgeState {
         val mockJson = """
             {
-              "step": "prepare",
-              "approval_id": "APR-MOCK-20261209-01",
-              "status": "AWAITING_APPLY_YES",
-              "task": "[MOCK] Tambah ringkasan status ke workspace/contoh.txt",
-              "targets": [
-                "workspace/contoh.txt"
-              ],
-              "scripts": [
-                "bridge.py",
-                "scripts/build_android_termux.sh",
-                "android-app/"
-              ],
-              "updated_at": "2026-12-09T15:30:00Z",
-              "ipc": {
-                "channel": "${GuidedBridgeConstants.DEFAULT_IPC_CHANNEL}",
-                "uid_pin": ${GuidedBridgeConstants.DEFAULT_UID_PIN}
-              }
+              "step": 5,
+              "last_task": "[MOCK] Tambahkan baris keempat baris_keempat pada contoh.txt",
+              "last_approval_id": "f2275ba5-1a65-45cb-ad1d-d6c29462584c"
             }
         """.trimIndent()
 
@@ -734,8 +786,8 @@ object GuidedBridgeStorageReader {
 
         val layers = buildToolLayers(
             dataSourceStatus = DataSourceStatus.MOCK,
-            lastStep = "prepare (MOCK)",
-            approvalId = "APR-MOCK-20261209-01",
+            lastStep = "Step 5 (MOCK)",
+            approvalId = "f2275ba5-1a65-45cb-ad1d-d6c29462584c",
             targetFiles = listOf("workspace/contoh.txt"),
             executedScripts = defaultToolScripts(),
             androidSrcCount = mockAndroidSrc.size,
@@ -749,10 +801,10 @@ object GuidedBridgeStorageReader {
             hasStoragePermission = hasPermission,
             showMockPreview = true,
             bridgeDirectoryPath = GuidedBridgeConstants.SHARED_DIR_PATH,
-            lastStep = "prepare (MOCK)",
-            approvalId = "APR-MOCK-20261209-01",
-            taskSummary = "[MOCK PREVIEW] Tambah ringkasan status ke workspace/contoh.txt — not actual Termux data.",
-            decisionStatus = "AWAITING_APPLY_YES",
+            lastStep = "Step 5 (MOCK)",
+            approvalId = "f2275ba5-1a65-45cb-ad1d-d6c29462584c",
+            taskSummary = "[MOCK PREVIEW] Tambahkan baris keempat baris_keempat pada contoh.txt — not actual Termux data.",
+            decisionStatus = "SYNCED",
             targetFiles = listOf("workspace/contoh.txt"),
             executedToolScripts = defaultToolScripts(),
             updatedAt = "2026-12-09T15:30:00Z",
@@ -1264,6 +1316,7 @@ private fun TelemetrySummarySection(
                     icon = Icons.Outlined.Key,
                     accent = colorScheme.secondary,
                     useMonospaceValue = true,
+                    copyable = true,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1283,6 +1336,7 @@ private fun TelemetrySummarySection(
                 icon = Icons.Outlined.Key,
                 accent = colorScheme.secondary,
                 useMonospaceValue = true,
+                copyable = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1334,9 +1388,14 @@ private fun TelemetryMetricCard(
     icon: ImageVector,
     accent: Color,
     useMonospaceValue: Boolean = false,
+    copyable: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    var copiedIndicator by remember(value) { mutableStateOf(false) }
+
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
@@ -1350,28 +1409,53 @@ private fun TelemetryMetricCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(accent.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = colorScheme.onSurfaceVariant
-                )
+
+                if (copyable && value.isNotBlank() && value != "—" && value != "NONE") {
+                    IconButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(value))
+                            copiedIndicator = true
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("copy_approval_id_button")
+                    ) {
+                        Icon(
+                            imageVector = if (copiedIndicator) Icons.Filled.CheckCircle else Icons.Filled.ContentCopy,
+                            contentDescription = "Copy $title",
+                            tint = if (copiedIndicator) colorScheme.secondary else colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
             }
 
             SelectionContainer {

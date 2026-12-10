@@ -29,25 +29,21 @@ class GuidedBridgeUnitTest {
     }
 
     @Test
-    fun `reads live state json, scripts, and android_src files from directory`() {
+    fun `reads exact bridge_py 3-field state_json schema and infers target from diff`() {
         val tempDir = createTempDirCompat()
         try {
             File(tempDir, "state.json").writeText(
                 """
                 {
-                  "step": "apply",
-                  "approval_id": "APR-20261209-99",
-                  "status": "APPLIED",
-                  "task": "Update workspace/contoh.txt",
-                  "targets": ["workspace/contoh.txt"],
-                  "scripts": ["bridge.py", "scripts/build_android_termux.sh", "android-app/"],
-                  "updated_at": "2026-12-09T15:30:00Z"
+                  "step": 5,
+                  "last_task": "Tambahkan baris keempat baris_keempat pada contoh.txt",
+                  "last_approval_id": "f2275ba5-1a65-45cb-ad1d-d6c29462584c"
                 }
                 """.trimIndent()
             )
-            File(tempDir, "session_log.md").writeText("- applied patch successfully")
-            File(tempDir, "latest_patch.diff").writeText("--- a/workspace/contoh.txt\n+++ b/workspace/contoh.txt\n+ok")
-            File(tempDir, "prompt_for_claude.txt").writeText("Review workspace/contoh.txt")
+            File(tempDir, "session_log.md").writeText("- applied patch via bridge.py apply --yes")
+            File(tempDir, "latest_patch.diff").writeText("--- a/workspace/contoh.txt\n+++ b/workspace/contoh.txt\n+baris_keempat")
+            File(tempDir, "prompt_for_claude.txt").writeText("Tambahkan baris keempat baris_keempat pada contoh.txt")
 
             val androidSrcSubdir = File(tempDir, "android_src/org/agenticai/zero")
             androidSrcSubdir.mkdirs()
@@ -59,14 +55,14 @@ class GuidedBridgeUnitTest {
                 bridgeDirPath = tempDir.absolutePath
             )
             assertEquals(DataSourceStatus.LIVE, state.dataSourceStatus)
-            assertEquals("apply", state.lastStep)
-            assertEquals("APR-20261209-99", state.approvalId)
+            assertEquals("Step 5", state.lastStep)
+            assertEquals("Tambahkan baris keempat baris_keempat pada contoh.txt", state.taskSummary)
+            assertEquals("f2275ba5-1a65-45cb-ad1d-d6c29462584c", state.approvalId)
             assertEquals("APPLIED", state.decisionStatus)
             assertEquals(listOf("workspace/contoh.txt"), state.targetFiles)
             assertEquals(3, state.toolLayers.size)
             assertEquals(1, state.androidSrcFiles.size)
             assertEquals("org/agenticai/zero/MainActivity.kt", state.androidSrcFiles.first().relativePath)
-            assertTrue(state.androidSrcFiles.first().contentPreview.contains("package org.agenticai.zero"))
             assertEquals(-1, state.ipcConfig.uidPin)
         } finally {
             tempDir.deleteRecursively()

@@ -871,21 +871,22 @@ fun StudioResultPanel(
             }
         }
 
-        if (state.isUsingPlaceholderProvider) {
+        val fallbackNotice = state.usedFallbackNotice
+        if (!fallbackNotice.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(StudioBlueMain.copy(alpha = 0.08f))
-                    .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                    .background(StudioDangerBg)
+                    .border(1.dp, StudioDangerBorder, RoundedCornerShape(10.dp))
                     .padding(horizontal = 10.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = stringResource(R.string.provider_notice_firebase),
-                    color = StudioBlueBright,
+                    text = fallbackNotice,
+                    color = StudioDangerSoft,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Normal,
-                    modifier = Modifier.testTag("provider_firebase_notice")
+                    modifier = Modifier.testTag("provider_fallback_notice")
                 )
             }
         }
@@ -960,23 +961,23 @@ fun StudioProviderDialog(
                 fontWeight = FontWeight.SemiBold
             )
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 AiProviderKind.entries.forEach { kind ->
                     val active = selectedKind == kind
                     Box(
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (active) StudioBlueMain else StudioPanelElevated)
                             .border(1.dp, if (active) StudioBlueBright else StudioPanelBorder, RoundedCornerShape(10.dp))
                             .clickable { selectedKind = kind }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("provider_kind_${kind.name}"),
-                        contentAlignment = Alignment.Center
+                        contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
                             text = kind.label,
@@ -990,7 +991,7 @@ fun StudioProviderDialog(
 
             if (selectedKind == AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER) {
                 Text(
-                    text = "Penyiapan Firebase belum aktif. Penyedia ini mengembalikan respons contoh berlabel agar alur Zero agent dan Multi agent tetap dapat diuji, atau pilih Endpoint AI Langsung (HTTP) untuk memanggil layanan AI langsung.",
+                    text = "Penyiapan Firebase belum aktif. Mode ini hanya mengembalikan respons contoh berlabel untuk simulasi alur kerja tanpa menghubungi endpoint HTTP.",
                     color = StudioTextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 18.sp
@@ -1006,7 +1007,7 @@ fun StudioProviderDialog(
                 StudioCompactField(
                     value = modelInput,
                     onValueChange = { modelInput = it },
-                    placeholder = "Nama model (contoh: gpt-4o-mini)",
+                    placeholder = "Nama model (contoh: nvidia/nemotron-3.5-lightning:free)",
                     enabled = true,
                     tag = "provider_model_input"
                 )

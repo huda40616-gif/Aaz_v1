@@ -204,16 +204,99 @@ class GuidedBridgeUnitTest {
             assertEquals(HeaderBadgeKind.ABORTED, viewModel.uiState.value.headerBadgeKind)
             assertEquals("Dihentikan oleh pengguna", viewModel.uiState.value.headerFeedback)
 
-            // Clear resets logs, chips, and result
+            // Clear resets goalInput, logs, chips, result, and fallback notice
             viewModel.clearAll()
+            assertEquals("", viewModel.uiState.value.goalInput)
             assertTrue(viewModel.uiState.value.logs.isEmpty())
             assertTrue(viewModel.uiState.value.stepChips.isEmpty())
             assertEquals("", viewModel.uiState.value.resultText)
+            assertNull(viewModel.uiState.value.usedFallbackNotice)
             assertNull(viewModel.uiState.value.headerFeedback)
         } finally {
             gate.cancel()
             Dispatchers.resetMain()
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `direct HTTP 200 returns real reply without placeholder label, and error triggers labeled fallback`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val receivedBodies = mutableListOf<String>()
+        val receivedAuthHeaders = mutableListOf<String>()
+        var nextStatus = 200
+        var nextResponseJson = """{"choices":[{"message":{"content":"Jawaban asli dari server lokal"}}]}"""
+
+        val server = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0),
+            0
+        )
+        server.createContext("/v1/chat/completions") { exchange ->
+            receivedAuthHeaders += exchange.requestHeaders.getFirst("Authorization").orEmpty()
+            receivedBodies += exchange.requestBody.bufferedReader(Charsets.UTF_8).readText()
+            val bytes = nextResponseJson.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(nextStatus, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+
+        try {
+            val port = server.address.port
+            val endpointUrl = "http://127.0.0.1:$port/v1/chat/completions"
+            val viewModel = GuidedBridgeViewModel(ioDispatcher = dispatcher)
+            val defaultConfig = viewModel.uiState.value.providerConfig
+            assertEquals(AiProviderKind.DIRECT_HTTP_WITH_FALLBACK, defaultConfig.kind)
+            assertEquals(AiProviderConfig.DEFAULT_ENDPOINT, defaultConfig.endpoint)
+            assertEquals(AiProviderConfig.DEFAULT_MODEL, defaultConfig.model)
+
+            viewModel.switchMode(StudioMode.ZERO)
+            viewModel.updateProviderConfig(
+                defaultConfig.copy(
+                    endpoint = endpointUrl,
+                    apiKey = "test-bearer-token"
+                )
+            )
+            viewModel.updateGoalInput("Tes inferensi langsung")
+            viewModel.runGoal()
+            advanceUntilIdle()
+
+            // Case 1: HTTP 200 with non-empty content -> real response, NO placeholder label
+            val stateOk = viewModel.uiState.value
+            assertFalse(stateOk.isRunning)
+            assertEquals("Jawaban asli dari server lokal", stateOk.resultText)
+            assertNull(stateOk.usedFallbackNotice)
+            assertFalse(stateOk.resultText.contains("Respons Contoh"))
+            assertFalse(stateOk.logs.any { it.message.contains("Respons Contoh", ignoreCase = true) })
+            assertEquals("Bearer test-bearer-token", receivedAuthHeaders.single())
+            val reqJson = org.json.JSONObject(receivedBodies.single())
+            assertEquals("nvidia/nemotron-3.5-lightning:free", reqJson.getString("model"))
+            val msgObj = reqJson.getJSONArray("messages").getJSONObject(0)
+            assertEquals("user", msgObj.getString("role"))
+            assertEquals("Tes inferensi langsung", msgObj.getString("content"))
+
+            // Clear must empty goalInput too
+            viewModel.clearAll()
+            assertEquals("", viewModel.uiState.value.goalInput)
+            assertEquals("", viewModel.uiState.value.resultText)
+            assertTrue(viewModel.uiState.value.logs.isEmpty())
+
+            // Case 2: Non-200 HTTP -> labeled sample response with exact failure reason in Hasil & Log kerja
+            nextStatus = 502
+            nextResponseJson = """{"error":{"message":"Upstream sibuk"}}"""
+            viewModel.updateGoalInput("Uji fallback error HTTP")
+            viewModel.runGoal()
+            advanceUntilIdle()
+
+            val stateErr = viewModel.uiState.value
+            assertTrue(stateErr.resultText.contains("[Respons Contoh"))
+            assertTrue(stateErr.resultText.contains("502"))
+            assertTrue(stateErr.usedFallbackNotice?.contains("502") == true)
+            assertTrue(stateErr.logs.any { it.isError && it.message.contains("502") })
+        } finally {
+            server.stop(0)
+            Dispatchers.resetMain()
         }
     }
 

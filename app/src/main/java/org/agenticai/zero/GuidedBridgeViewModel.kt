@@ -280,6 +280,7 @@ class GuidedBridgeViewModel(
                 agents = resetAgents,
                 stepChips = emptyList(),
                 resultText = "",
+                usedFallbackNotice = null,
                 resultSourceLabel = current.providerConfig.kind.label,
                 totalElapsedMs = 0L,
                 logs = it.logs + goalLog
@@ -304,12 +305,19 @@ class GuidedBridgeViewModel(
                 val finalMs = maxOf(outcome.totalMs, _uiState.value.totalElapsedMs)
 
                 _uiState.update { state ->
+                    val fallbackBanner = if (outcome.usedFallback) {
+                        val reason = outcome.fallbackReason ?: "Layanan AI langsung tidak tersedia."
+                        "Menampilkan respons contoh karena panggilan langsung gagal: $reason"
+                    } else {
+                        null
+                    }
                     state.copy(
                         isRunning = false,
                         activeRunId = null,
                         headerStatusText = "Selesai",
                         headerBadgeKind = HeaderBadgeKind.DONE,
                         resultText = outcome.finalText,
+                        usedFallbackNotice = fallbackBanner,
                         totalElapsedMs = finalMs
                     )
                 }
@@ -421,6 +429,7 @@ class GuidedBridgeViewModel(
         }
         _uiState.update {
             it.copy(
+                goalInput = "",
                 headerStatusText = "Siap",
                 headerBadgeKind = HeaderBadgeKind.READY,
                 headerFeedback = null,
@@ -428,6 +437,7 @@ class GuidedBridgeViewModel(
                 logs = emptyList(),
                 stepChips = emptyList(),
                 resultText = "",
+                usedFallbackNotice = null,
                 copyFeedback = null,
                 copyFeedbackIsError = false,
                 totalElapsedMs = 0L,

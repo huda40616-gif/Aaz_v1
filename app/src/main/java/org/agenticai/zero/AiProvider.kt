@@ -4,6 +4,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
@@ -18,16 +19,17 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 enum class AiProviderKind(val label: String) {
-    FIREBASE_REQUIRED_PLACEHOLDER("Respons Contoh (Butuh Firebase)"),
-    OPENAI_COMPATIBLE_HTTP("Endpoint AI Langsung (HTTP)")
+    DIRECT_HTTP_WITH_FALLBACK("Endpoint AI Langsung (Fallback Contoh)"),
+    OPENAI_COMPATIBLE_HTTP("Endpoint AI Langsung (Ketat)"),
+    FIREBASE_REQUIRED_PLACEHOLDER("Respons Contoh")
 }
 
 data class AiProviderConfig(
-    val kind: AiProviderKind = AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER,
-    val endpoint: String = "http://127.0.0.1:3001/v1/chat/completions",
-    val apiKey: String = "",
+    val kind: AiProviderKind = AiProviderKind.DIRECT_HTTP_WITH_FALLBACK,
+    val endpoint: String = DEFAULT_ENDPOINT,
+    val apiKey: String = BuildConfig.FREELLMAPI_API_KEY,
     val customHeadersRaw: String = "",
-    val model: String = "gpt-4o-mini",
+    val model: String = DEFAULT_MODEL,
     val connectTimeoutMs: Int = 15_000,
     val readTimeoutMs: Int = 60_000
 ) {
@@ -47,6 +49,11 @@ data class AiProviderConfig(
         }
         return result
     }
+
+    companion object {
+        const val DEFAULT_ENDPOINT = "http://127.0.0.1:3001/v1/chat/completions"
+        const val DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
+    }
 }
 
 data class AiCompletionRequest(
@@ -54,6 +61,12 @@ data class AiCompletionRequest(
     val userPrompt: String,
     val expectJson: Boolean = false,
     val config: AiProviderConfig
+)
+
+data class AiCompletionOutput(
+    val text: String,
+    val usedFallback: Boolean = false,
+    val fallbackReason: String? = null
 )
 
 sealed class AiProviderException(
@@ -85,12 +98,20 @@ sealed class AiProviderException(
 interface AiServiceProvider {
     val providerId: String
     suspend fun generate(request: AiCompletionRequest): String
+
+    suspend fun generateWithMetadata(request: AiCompletionRequest): AiCompletionOutput {
+        return AiCompletionOutput(
+            text = generate(request),
+            usedFallback = false,
+            fallbackReason = null
+        )
+    }
 }
 
 /**
  * Implementasi HTTP OpenAI-compatible langsung dari Android tanpa bergantung pada bridge file.
- * Mendukung endpoint lokal (misalnya Termux freellmapi http://127.0.0.1:3001/v1/chat/completions)
- * maupun endpoint penyedia AI eksternal yang dapat diganti lewat AiProviderConfig.
+ * Mengirim POST ke endpoint (default http://127.0.0.1:3001/v1/chat/completions) dengan body:
+ * {"model": "...", "messages": [{"role": "user", "content": "..."}]}.
  */
 class OpenAiCompatibleHttpProvider(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -101,33 +122,15 @@ class OpenAiCompatibleHttpProvider(
     override suspend fun generate(request: AiCompletionRequest): String = withContext(ioDispatcher) {
         val rawEndpoint = request.config.endpoint.trim()
         if (rawEndpoint.isEmpty()) {
-            throw AiProviderException.ServiceUnavailable("Layanan AI belum tersedia.")
+            throw AiProviderException.ServiceUnavailable("Endpoint AI belum dikonfigurasi.")
         }
 
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
-        val payload = JSONObject().apply {
-            put("model", request.config.model.ifBlank { "gpt-4o-mini" })
-            put("temperature", if (request.expectJson) 0.2 else 0.5)
-            put(
-                "messages",
-                JSONArray().apply {
-                    if (request.systemPrompt.isNotBlank()) {
-                        put(
-                            JSONObject().apply {
-                                put("role", "system")
-                                put("content", request.systemPrompt)
-                            }
-                        )
-                    }
-                    put(
-                        JSONObject().apply {
-                            put("role", "user")
-                            put("content", request.userPrompt)
-                        }
-                    )
-                }
-            )
-        }
+        val combinedUserContent = buildCombinedUserContent(request.systemPrompt, request.userPrompt)
+        val payload = buildChatCompletionsPayload(
+            model = request.config.model.ifBlank { AiProviderConfig.DEFAULT_MODEL },
+            userContent = combinedUserContent
+        )
 
         val connection = try {
             (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
@@ -136,7 +139,7 @@ class OpenAiCompatibleHttpProvider(
                 readTimeout = request.config.readTimeoutMs
                 doInput = true
                 doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
                 if (request.config.apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${request.config.apiKey.trim()}")
@@ -146,7 +149,10 @@ class OpenAiCompatibleHttpProvider(
                 }
             }
         } catch (e: Exception) {
-            throw AiProviderException.ServiceUnavailable("Layanan AI belum tersedia.", e)
+            throw AiProviderException.ServiceUnavailable(
+                "Gagal membuka koneksi ke $resolvedUrl (${e.localizedMessage ?: "URL atau jaringan tidak valid"}).",
+                e
+            )
         }
 
         suspendCancellableCoroutine { cont ->
@@ -160,30 +166,49 @@ class OpenAiCompatibleHttpProvider(
                 }
 
                 val statusCode = connection.responseCode
-                val stream = if (statusCode in 200..299) connection.inputStream else connection.errorStream
+                val stream = if (statusCode == HttpURLConnection.HTTP_OK) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
                 val rawBody = stream?.use { input ->
                     BufferedReader(InputStreamReader(input, Charsets.UTF_8)).readText()
                 }.orEmpty()
 
                 if (statusCode == 401 || statusCode == 403) {
-                    throw AiProviderException.NotGranted("Izin belum diberikan untuk mengakses layanan AI.")
+                    val detail = extractErrorMessage(rawBody)
+                    val suffix = if (detail.isNotBlank()) ": $detail" else ""
+                    val keyHint = if (request.config.apiKey.isBlank() ||
+                        request.config.apiKey == "MY_FREELLMAPI_API_KEY"
+                    ) {
+                        " Pastikan FREELLMAPI_API_KEY sudah diisi di Secrets panel atau .env."
+                    } else {
+                        ""
+                    }
+                    throw AiProviderException.NotGranted(
+                        "Status HTTP $statusCode (otorisasi ditolak)$suffix.$keyHint".trim()
+                    )
                 }
                 if (statusCode == 429) {
-                    throw AiProviderException.RateLimited("Terlalu banyak permintaan. Silakan coba beberapa saat lagi.")
-                }
-                if (statusCode == 503 || statusCode == 502 || statusCode == 504 || statusCode !in 200..299) {
                     val detail = extractErrorMessage(rawBody)
-                    val mapped = if (detail.isNotBlank()) {
-                        StudioDefaults.translateErrorToIndonesian(detail)
-                    } else {
-                        "Layanan AI belum tersedia."
-                    }
-                    throw AiProviderException.ServiceUnavailable(mapped)
+                    val suffix = if (detail.isNotBlank()) ": $detail" else ""
+                    throw AiProviderException.RateLimited(
+                        "Status HTTP 429 (terlalu banyak permintaan)$suffix."
+                    )
+                }
+                if (statusCode != HttpURLConnection.HTTP_OK) {
+                    val detail = extractErrorMessage(rawBody)
+                    val suffix = if (detail.isNotBlank()) ": $detail" else ""
+                    throw AiProviderException.ServiceUnavailable(
+                        "Status HTTP $statusCode dari $resolvedUrl$suffix."
+                    )
                 }
 
                 val content = extractChatCompletionText(rawBody)
                 if (content.isBlank()) {
-                    throw AiProviderException.ServiceUnavailable("Layanan AI tidak mengembalikan teks jawaban.")
+                    throw AiProviderException.ServiceUnavailable(
+                        "Respons HTTP 200 dari $resolvedUrl tidak berisi teks pada choices[0].message.content."
+                    )
                 }
                 if (cont.isActive) {
                     cont.resume(content)
@@ -192,11 +217,24 @@ class OpenAiCompatibleHttpProvider(
                 if (cont.isActive) cont.resumeWithException(ce)
             } catch (pe: AiProviderException) {
                 if (cont.isActive) cont.resumeWithException(pe)
+            } catch (ste: SocketTimeoutException) {
+                val mapped = if (cont.isCancelled) {
+                    AiProviderException.Aborted("Dihentikan oleh pengguna", ste)
+                } else {
+                    AiProviderException.ServiceUnavailable(
+                        "Timeout menunggu respons dari $resolvedUrl (${ste.localizedMessage ?: "batas waktu habis"}).",
+                        ste
+                    )
+                }
+                if (cont.isActive) cont.resumeWithException(mapped)
             } catch (e: Exception) {
                 val mapped = if (cont.isCancelled) {
                     AiProviderException.Aborted("Dihentikan oleh pengguna", e)
                 } else {
-                    AiProviderException.ServiceUnavailable("Layanan AI belum tersedia.", e)
+                    AiProviderException.ServiceUnavailable(
+                        "Gagal terhubung ke $resolvedUrl (${e.localizedMessage ?: e.javaClass.simpleName}).",
+                        e
+                    )
                 }
                 if (cont.isActive) cont.resumeWithException(mapped)
             } finally {
@@ -206,6 +244,33 @@ class OpenAiCompatibleHttpProvider(
     }
 
     companion object {
+        fun buildCombinedUserContent(systemPrompt: String, userPrompt: String): String {
+            val sys = systemPrompt.trim()
+            val usr = userPrompt.trim()
+            return when {
+                sys.isEmpty() -> usr
+                usr.isEmpty() -> sys
+                else -> "$sys\n\n$usr"
+            }
+        }
+
+        fun buildChatCompletionsPayload(model: String, userContent: String): JSONObject {
+            return JSONObject().apply {
+                put("model", model.ifBlank { AiProviderConfig.DEFAULT_MODEL })
+                put(
+                    "messages",
+                    JSONArray().apply {
+                        put(
+                            JSONObject().apply {
+                                put("role", "user")
+                                put("content", userContent)
+                            }
+                        )
+                    }
+                )
+            }
+        }
+
         fun resolveChatCompletionsUrl(rawEndpoint: String): String {
             val trimmed = rawEndpoint.trim().trimEnd('/')
             return when {
@@ -221,11 +286,8 @@ class OpenAiCompatibleHttpProvider(
             val choices = root.optJSONArray("choices") ?: return ""
             if (choices.length() == 0) return ""
             val first = choices.optJSONObject(0) ?: return ""
-            val msg = first.optJSONObject("message")
-            if (msg != null) {
-                return msg.optString("content", "").trim()
-            }
-            return first.optString("text", "").trim()
+            val msg = first.optJSONObject("message") ?: return ""
+            return msg.optString("content", "").trim()
         }
 
         private fun extractErrorMessage(rawJson: String): String {
@@ -238,8 +300,8 @@ class OpenAiCompatibleHttpProvider(
 }
 
 /**
- * Penyedia respons contoh berlabel jelas ketika penyiapan Firebase AI Logic ditolak
- * dan pengguna belum mengisi endpoint AI langsung.
+ * Penyedia respons contoh berlabel jelas ketika penyiapan Firebase AI Logic tidak aktif
+ * dan panggilan langsung ke endpoint AI gagal atau mode simulasi dipilih.
  */
 class FirebaseRequiredPlaceholderProvider(
     private val simulatedDelayMs: Long = 350L
@@ -248,6 +310,13 @@ class FirebaseRequiredPlaceholderProvider(
     override val providerId: String = "firebase_required_placeholder"
 
     override suspend fun generate(request: AiCompletionRequest): String {
+        return generateSampleResponse(request = request, failureReason = null)
+    }
+
+    suspend fun generateSampleResponse(
+        request: AiCompletionRequest,
+        failureReason: String?
+    ): String {
         if (simulatedDelayMs > 0L) {
             delay(simulatedDelayMs)
         }
@@ -285,7 +354,7 @@ class FirebaseRequiredPlaceholderProvider(
         }
 
         val goalLine = extractSectionValue(request.userPrompt, "Tujuan keseluruhan:")
-            ?: request.userPrompt.lineSequence().firstOrNull { it.isNotBlank() }?.take(120)
+            ?: request.userPrompt.lineSequence().firstOrNull { it.isNotBlank() }?.take(140)
             ?: "tujuan pengguna"
 
         val roleLine = extractSectionValue(request.systemPrompt, "Peran Anda:")
@@ -293,7 +362,12 @@ class FirebaseRequiredPlaceholderProvider(
         val prevLine = extractSectionValue(request.userPrompt, "Hasil langkah sebelumnya:")
 
         return buildString {
-            appendLine("[Respons Contoh - Fitur AI langsung memerlukan Firebase atau Endpoint AI Aktif]")
+            if (!failureReason.isNullOrBlank()) {
+                appendLine("[Respons Contoh - Gagal memanggil endpoint AI langsung]")
+                appendLine("Alasan kegagalan: $failureReason")
+            } else {
+                appendLine("[Respons Contoh - Mode simulasi lokal]")
+            }
             if (!roleLine.isNullOrBlank()) {
                 appendLine("Peran: $roleLine")
             }
@@ -306,8 +380,8 @@ class FirebaseRequiredPlaceholderProvider(
                 appendLine("Konteks sebelumnya diringkas dan dilanjutkan ke tahap ini.")
             }
             append(
-                "Catatan: Aktifkan Firebase AI Logic atau ubah pengaturan Penyedia AI ke endpoint HTTP " +
-                    "(misalnya http://127.0.0.1:3001/v1) untuk memperoleh jawaban model secara nyata."
+                "Catatan: Pastikan layanan freellmapi lokal aktif di http://127.0.0.1:3001/v1/chat/completions " +
+                    "atau atur endpoint Penyedia AI di menu header untuk menerima jawaban model asli."
             )
         }.trim()
     }
@@ -322,31 +396,78 @@ class FirebaseRequiredPlaceholderProvider(
 
 class SwappableAiProviderRegistry(
     private val httpProvider: AiServiceProvider = OpenAiCompatibleHttpProvider(),
-    private val placeholderProvider: AiServiceProvider = FirebaseRequiredPlaceholderProvider()
+    private val placeholderProvider: FirebaseRequiredPlaceholderProvider = FirebaseRequiredPlaceholderProvider()
 ) : AiServiceProvider {
 
     override val providerId: String = "swappable_registry"
 
     override suspend fun generate(request: AiCompletionRequest): String {
-        val activeProvider = when (request.config.kind) {
-            AiProviderKind.OPENAI_COMPATIBLE_HTTP -> httpProvider
-            AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER -> placeholderProvider
-        }
-        return try {
-            activeProvider.generate(request)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (pe: AiProviderException) {
-            throw pe
-        } catch (e: Exception) {
-            val lower = e.localizedMessage.orEmpty().lowercase(Locale.ROOT)
-            when {
-                lower.contains("401") || lower.contains("403") || lower.contains("not_granted") ->
-                    throw AiProviderException.NotGranted(cause = e)
-                lower.contains("429") || lower.contains("rate_limited") ->
-                    throw AiProviderException.RateLimited(cause = e)
-                else -> throw AiProviderException.ServiceUnavailable(cause = e)
+        return generateWithMetadata(request).text
+    }
+
+    override suspend fun generateWithMetadata(request: AiCompletionRequest): AiCompletionOutput {
+        return when (request.config.kind) {
+            AiProviderKind.DIRECT_HTTP_WITH_FALLBACK -> {
+                try {
+                    val realText = httpProvider.generate(request)
+                    AiCompletionOutput(
+                        text = realText,
+                        usedFallback = false,
+                        fallbackReason = null
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (aborted: AiProviderException.Aborted) {
+                    throw aborted
+                } catch (ex: Exception) {
+                    val reason = ex.message?.takeIf { it.isNotBlank() }
+                        ?: "Layanan AI langsung tidak dapat dijangkau."
+                    val fallbackText = placeholderProvider.generateSampleResponse(
+                        request = request,
+                        failureReason = reason
+                    )
+                    AiCompletionOutput(
+                        text = fallbackText,
+                        usedFallback = true,
+                        fallbackReason = reason
+                    )
+                }
             }
+            AiProviderKind.OPENAI_COMPATIBLE_HTTP -> {
+                val realText = try {
+                    httpProvider.generate(request)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (pe: AiProviderException) {
+                    throw pe
+                } catch (e: Exception) {
+                    throw mapUnexpectedException(e)
+                }
+                AiCompletionOutput(text = realText, usedFallback = false, fallbackReason = null)
+            }
+            AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER -> {
+                val reason = "Mode Respons Contoh dipilih pada pengaturan Penyedia AI."
+                val sampleText = placeholderProvider.generateSampleResponse(
+                    request = request,
+                    failureReason = reason
+                )
+                AiCompletionOutput(
+                    text = sampleText,
+                    usedFallback = true,
+                    fallbackReason = reason
+                )
+            }
+        }
+    }
+
+    private fun mapUnexpectedException(e: Exception): AiProviderException {
+        val lower = e.localizedMessage.orEmpty().lowercase(Locale.ROOT)
+        return when {
+            lower.contains("401") || lower.contains("403") || lower.contains("not_granted") ->
+                AiProviderException.NotGranted(cause = e)
+            lower.contains("429") || lower.contains("rate_limited") ->
+                AiProviderException.RateLimited(cause = e)
+            else -> AiProviderException.ServiceUnavailable(cause = e)
         }
     }
 }

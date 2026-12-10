@@ -25,7 +25,9 @@ sealed class OrchestratorEvent {
 
 data class OrchestrationOutcome(
     val finalText: String,
-    val totalMs: Long
+    val totalMs: Long,
+    val usedFallback: Boolean = false,
+    val fallbackReason: String? = null
 )
 
 /**
@@ -57,29 +59,48 @@ class AgenticOrchestrator(
         onEvent: (OrchestratorEvent) -> Unit
     ): OrchestrationOutcome {
         currentCoroutineContext().ensureActive()
+        val endpointUrl = OpenAiCompatibleHttpProvider.resolveChatCompletionsUrl(providerConfig.endpoint)
         onEvent(
             OrchestratorEvent.Log(
                 agentLabel = "model",
-                message = "Mengirim tujuan langsung ke penyedia AI (${providerConfig.model.ifBlank { "default" }})..."
+                message = "Mengirim permintaan langsung ke $endpointUrl (${providerConfig.model.ifBlank { AiProviderConfig.DEFAULT_MODEL }})..."
             )
         )
-        val answer = aiProvider.generate(
+        val completion = aiProvider.generateWithMetadata(
             AiCompletionRequest(
-                systemPrompt = "Anda adalah asisten AI yang menjawab tujuan pengguna secara langsung, akurat, dan berbahasa Indonesia yang jelas.",
+                systemPrompt = "",
                 userPrompt = goal,
                 expectJson = false,
                 config = providerConfig
             )
-        ).trim()
-
-        val totalMs = maxOf(0L, System.currentTimeMillis() - runStartMs)
-        onEvent(
-            OrchestratorEvent.Log(
-                agentLabel = "model",
-                message = "Jawaban langsung diterima (${StudioDefaults.formatSecondsMs(totalMs)})."
-            )
         )
-        return OrchestrationOutcome(finalText = answer, totalMs = totalMs)
+        val answer = completion.text.trim()
+        val totalMs = maxOf(0L, System.currentTimeMillis() - runStartMs)
+
+        if (completion.usedFallback) {
+            val reason = completion.fallbackReason ?: "Layanan AI langsung tidak tersedia."
+            onEvent(
+                OrchestratorEvent.Log(
+                    agentLabel = "sistem",
+                    message = "Inferensi langsung gagal: $reason Menampilkan respons contoh berlabel (${StudioDefaults.formatSecondsMs(totalMs)}).",
+                    isError = true
+                )
+            )
+        } else {
+            onEvent(
+                OrchestratorEvent.Log(
+                    agentLabel = "model",
+                    message = "Respons HTTP 200 diterima dari endpoint langsung (${StudioDefaults.formatSecondsMs(totalMs)})."
+                )
+            )
+        }
+
+        return OrchestrationOutcome(
+            finalText = answer,
+            totalMs = totalMs,
+            usedFallback = completion.usedFallback,
+            fallbackReason = completion.fallbackReason
+        )
     }
 
     private suspend fun executeMultiAgent(
@@ -98,6 +119,9 @@ class AgenticOrchestrator(
             it.name.trim().equals("Perencana", ignoreCase = true)
         } ?: activeAgents.first()
 
+        var anyFallbackUsed = false
+        var lastFallbackReason: String? = null
+
         currentCoroutineContext().ensureActive()
         onEvent(OrchestratorEvent.AgentStatusChanged(plannerAgent.id, AgentStatus.BEKERJA))
         onEvent(
@@ -109,8 +133,8 @@ class AgenticOrchestrator(
 
         val activeListDesc = activeAgents.joinToString("\n") { "- ${it.name}: ${it.role}" }
         val plannerStartedMs = System.currentTimeMillis()
-        val rawPlan = try {
-            aiProvider.generate(
+        val plannerOutput = try {
+            aiProvider.generateWithMetadata(
                 AiCompletionRequest(
                     systemPrompt = "Peran Anda:\n${plannerAgent.name} - ${plannerAgent.role}\n" +
                         "Anda bertugas memecah tujuan menjadi maksimal 5 langkah kerja JSON berurutan.",
@@ -149,6 +173,18 @@ class AgenticOrchestrator(
             throw t
         }
 
+        if (plannerOutput.usedFallback) {
+            anyFallbackUsed = true
+            lastFallbackReason = plannerOutput.fallbackReason
+            onEvent(
+                OrchestratorEvent.Log(
+                    agentLabel = "sistem",
+                    message = "Perencana gagal memanggil endpoint langsung (${plannerOutput.fallbackReason ?: "kesalahan jaringan"}); memakai rencana contoh.",
+                    isError = true
+                )
+            )
+        }
+
         val plannerElapsedMs = maxOf(0L, System.currentTimeMillis() - plannerStartedMs)
         onEvent(
             OrchestratorEvent.AgentStatusChanged(
@@ -158,7 +194,7 @@ class AgenticOrchestrator(
             )
         )
 
-        var plannedSteps = StudioDefaults.parsePlanSteps(rawPlan, activeAgents)
+        var plannedSteps = StudioDefaults.parsePlanSteps(plannerOutput.text, activeAgents)
         if (plannedSteps.isEmpty()) {
             val fallbackAgent = activeAgents.first()
             onEvent(
@@ -203,8 +239,8 @@ class AgenticOrchestrator(
                 "(Belum ada hasil langkah sebelumnya)"
             }
 
-            val stepOutput = try {
-                aiProvider.generate(
+            val stepCompletion = try {
+                aiProvider.generateWithMetadata(
                     AiCompletionRequest(
                         systemPrompt = "Peran Anda:\n${agent.name} - ${agent.role}\n" +
                             "Berikan jawaban langsung sesuai peran Anda dalam bahasa Indonesia yang jelas dan rapi.",
@@ -221,7 +257,7 @@ class AgenticOrchestrator(
                         expectJson = false,
                         config = providerConfig
                     )
-                ).trim()
+                )
             } catch (ce: CancellationException) {
                 val stepElapsed = maxOf(0L, System.currentTimeMillis() - stepStartMs)
                 val totalAgentMs = (cumulativeByAgentId[agent.id] ?: 0L) + stepElapsed
@@ -234,17 +270,31 @@ class AgenticOrchestrator(
                 throw t
             }
 
+            val stepOutput = stepCompletion.text.trim()
             val stepElapsedMs = maxOf(0L, System.currentTimeMillis() - stepStartMs)
             val totalAgentMs = (cumulativeByAgentId[agent.id] ?: 0L) + stepElapsedMs
             cumulativeByAgentId[agent.id] = totalAgentMs
 
-            onEvent(OrchestratorEvent.AgentStatusChanged(agent.id, AgentStatus.SELESAI, totalAgentMs))
-            onEvent(
-                OrchestratorEvent.Log(
-                    agentLabel = agentLower,
-                    message = "Langkah $stepNum selesai (${StudioDefaults.formatSecondsMs(stepElapsedMs)})."
+            if (stepCompletion.usedFallback) {
+                anyFallbackUsed = true
+                lastFallbackReason = stepCompletion.fallbackReason
+                onEvent(
+                    OrchestratorEvent.Log(
+                        agentLabel = agentLower,
+                        message = "Langkah $stepNum memakai respons contoh karena endpoint gagal: ${stepCompletion.fallbackReason ?: "tidak tersedia"} (${StudioDefaults.formatSecondsMs(stepElapsedMs)}).",
+                        isError = true
+                    )
                 )
-            )
+            } else {
+                onEvent(
+                    OrchestratorEvent.Log(
+                        agentLabel = agentLower,
+                        message = "Langkah $stepNum selesai (${StudioDefaults.formatSecondsMs(stepElapsedMs)})."
+                    )
+                )
+            }
+
+            onEvent(OrchestratorEvent.AgentStatusChanged(agent.id, AgentStatus.SELESAI, totalAgentMs))
             onEvent(
                 OrchestratorEvent.StepCompleted(
                     StepOutputChip(
@@ -262,6 +312,11 @@ class AgenticOrchestrator(
         }
 
         val totalMs = maxOf(0L, System.currentTimeMillis() - runStartMs)
-        return OrchestrationOutcome(finalText = lastOutput, totalMs = totalMs)
+        return OrchestrationOutcome(
+            finalText = lastOutput,
+            totalMs = totalMs,
+            usedFallback = anyFallbackUsed,
+            fallbackReason = lastFallbackReason
+        )
     }
 }

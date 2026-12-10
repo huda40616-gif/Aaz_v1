@@ -97,7 +97,8 @@ data class AgenticStudioUiState(
     val logs: List<TimelineLogEntry> = emptyList(),
     val stepChips: List<StepOutputChip> = emptyList(),
     val resultText: String = "",
-    val resultSourceLabel: String = "response.md",
+    val resultSourceLabel: String = "direct-http",
+    val usedFallbackNotice: String? = null,
     val copyFeedback: String? = null,
     val copyFeedbackIsError: Boolean = false,
     val totalElapsedMs: Long = 0L,
@@ -106,10 +107,7 @@ data class AgenticStudioUiState(
     val bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
     val providerConfig: AiProviderConfig = AiProviderConfig(),
     val showProviderDialog: Boolean = false
-) {
-    val isUsingPlaceholderProvider: Boolean
-        get() = providerConfig.kind == AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER
-}
+)
 
 object StudioDefaults {
     fun defaultAgents(): List<AgentProfile> = listOf(

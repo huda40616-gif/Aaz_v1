@@ -22,6 +22,6 @@
     <string name="action_open_permission">Buka pengaturan izin</string>
     <string name="action_provider_settings">Penyedia AI</string>
     <string name="provider_dialog_title">Pengaturan penyedia AI (sesi memori)</string>
-    <string name="provider_notice_firebase">Layanan AI langsung memerlukan Firebase atau konfigurasi endpoint penyedia AI (saat ini memakai respons contoh).</string>
+    <string name="provider_notice_firebase">Menampilkan respons contoh karena endpoint AI langsung belum dapat dihubungi.</string>
     <string name="hint_goal">Tulis tujuan yang ingin dijalankan (Enter mengirim, Shift+Enter baris baru)...</string>
 </resources>

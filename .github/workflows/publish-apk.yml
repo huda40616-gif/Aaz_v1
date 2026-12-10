@@ -1,0 +1,116 @@
+name: Publish Prebuilt Debug APK to GitHub Releases
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'apk-distribution/app-debug.apk'
+      - 'apk-distribution/app-debug.apk.sha256'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate prebuilt APK and SHA-256 checksum
+        id: validate
+        run: |
+          set -euo pipefail
+          APK_PATH="apk-distribution/app-debug.apk"
+          SHA_PATH="apk-distribution/app-debug.apk.sha256"
+
+          if [ ! -f "$APK_PATH" ]; then
+            echo "::error::Missing $APK_PATH"
+            exit 1
+          fi
+
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::$APK_PATH is empty (0 bytes)"
+            exit 1
+          fi
+
+          if [ ! -f "$SHA_PATH" ]; then
+            echo "::error::Missing $SHA_PATH"
+            exit 1
+          fi
+
+          (
+            cd apk-distribution
+            sha256sum -c app-debug.apk.sha256
+          )
+
+          unzip -tq "$APK_PATH"
+
+          APK_SIZE_BYTES=$(stat -c '%s' "$APK_PATH")
+          APK_SHA256=$(awk '{print $1}' "$SHA_PATH")
+          TAG_NAME="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+
+          echo "apk_size_bytes=$APK_SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release and upload app-debug.apk
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ steps.validate.outputs.tag_name }}
+          APK_SIZE_BYTES: ${{ steps.validate.outputs.apk_size_bytes }}
+          APK_SHA256: ${{ steps.validate.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          RELEASE_NOTES=$(printf '%s\n' \
+            "Prebuilt debug APK for **AAZ Guided Bridge** (\`org.agenticai.zero\`)." \
+            "" \
+            "- **Tag:** \`${TAG_NAME}\`" \
+            "- **APK Size:** \`${APK_SIZE_BYTES}\` bytes" \
+            "- **SHA-256:** \`${APK_SHA256}\`" \
+            "- **Build Type:** Debug (for compatible Android devices, minSdk 26 / targetSdk 35)")
+
+          RELEASE_URL=$(gh release create "$TAG_NAME" \
+            "apk-distribution/app-debug.apk" \
+            --title "AAZ Guided Bridge Debug APK ($TAG_NAME)" \
+            --notes "$RELEASE_NOTES" \
+            --latest)
+
+          echo "release_url=$RELEASE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Write workflow summary
+        if: always()
+        env:
+          APK_SIZE_BYTES: ${{ steps.validate.outputs.apk_size_bytes }}
+          APK_SHA256: ${{ steps.validate.outputs.apk_sha256 }}
+          TAG_NAME: ${{ steps.validate.outputs.tag_name }}
+          RELEASE_URL: ${{ steps.release.outputs.release_url }}
+        run: |
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/app-debug.apk"
+          if [ "${{ job.status }}" = "success" ]; then
+            STATUS_LABEL="SUCCESSFUL"
+          else
+            STATUS_LABEL="FAILED"
+          fi
+          {
+            echo "## APK GitHub Release Summary"
+            echo ""
+            echo "- **Status:** ${STATUS_LABEL}"
+            echo "- **Application:** AAZ Guided Bridge"
+            echo "- **Application ID:** \`org.agenticai.zero\`"
+            echo "- **Release Tag:** \`${TAG_NAME:-N/A}\`"
+            echo "- **APK Size:** \`${APK_SIZE_BYTES:-N/A}\` bytes"
+            echo "- **SHA-256:** \`${APK_SHA256:-N/A}\`"
+            echo "- **GitHub Release Page:** ${RELEASE_URL:-N/A}"
+            if [ "${STATUS_LABEL}" = "SUCCESSFUL" ]; then
+              echo "- **Direct APK Download:** ${DIRECT_URL}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

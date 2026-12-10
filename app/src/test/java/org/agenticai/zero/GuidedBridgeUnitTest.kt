@@ -200,6 +200,35 @@ class GuidedBridgeUnitTest {
         }
     }
 
+    @Test
+    fun `display refresh helper selects 90Hz WUXGA mode and layout metrics adapt to Tab A9+ 5G`() {
+        val modes = listOf(
+            DisplayModeCandidate(modeId = 1, physicalWidth = 1920, physicalHeight = 1200, refreshRate = 60f),
+            DisplayModeCandidate(modeId = 2, physicalWidth = 1920, physicalHeight = 1200, refreshRate = 90f),
+            DisplayModeCandidate(modeId = 3, physicalWidth = 1280, physicalHeight = 800, refreshRate = 120f)
+        )
+        val selected = DisplayRefreshHelper.selectBestHighRefreshMode(1920, 1200, modes)
+        assertEquals(2, selected?.modeId)
+        assertEquals(90f, selected?.refreshRate)
+
+        val landscapeMetrics = StudioLayoutMetrics.fromBounds(
+            maxWidth = androidx.compose.ui.unit.Dp(1280f),
+            maxHeight = androidx.compose.ui.unit.Dp(800f)
+        )
+        assertTrue(landscapeMetrics.isWide)
+        assertTrue(landscapeMetrics.isFullHeightTwoPane)
+        assertEquals(androidx.compose.ui.unit.Dp(324f), landscapeMetrics.agentsColumnWidth)
+
+        val portraitMetrics = StudioLayoutMetrics.fromBounds(
+            maxWidth = androidx.compose.ui.unit.Dp(800f),
+            maxHeight = androidx.compose.ui.unit.Dp(1280f)
+        )
+        assertFalse(portraitMetrics.isWide)
+        assertFalse(portraitMetrics.isFullHeightTwoPane)
+        assertEquals(androidx.compose.ui.unit.Dp(380f), portraitMetrics.agentsMaxHeight)
+        assertEquals(androidx.compose.ui.unit.Dp(340f), portraitMetrics.paneScrollHeight)
+    }
+
     private fun createTempDirCompat(): File {
         val dir = File(System.getProperty("java.io.tmpdir"), "aaz_studio_test_${System.nanoTime()}")
         dir.mkdirs()

@@ -1,6 +1,13 @@
 package org.agenticai.zero
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,6 +22,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +52,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -245,10 +257,11 @@ fun StudioAgentsPanel(
 ) {
     val isZero = state.mode == StudioMode.ZERO
     val scrollState = rememberScrollState()
+    val hasBoundedHeight = maxPanelHeight != Dp.Unspecified
 
     Column(
         modifier = modifier
-            .heightIn(max = maxPanelHeight)
+            .then(if (hasBoundedHeight) Modifier.heightIn(max = maxPanelHeight) else Modifier)
             .clip(RoundedCornerShape(16.dp))
             .background(StudioPanelBg)
             .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
@@ -284,6 +297,7 @@ fun StudioAgentsPanel(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (!hasBoundedHeight) Modifier.weight(1f) else Modifier)
                 .verticalScroll(scrollState)
                 .alpha(if (isZero) 0.45f else 1f),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -331,6 +345,7 @@ private fun AgentItemCard(
     val isDimmed = !agent.active || agent.status == AgentStatus.NONAKTIF
     val borderColor by animateColorAsState(
         targetValue = if (isWorking) StudioBlueBright else StudioPanelBorder,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "agentBorder"
     )
     val statusColor = when (agent.status) {
@@ -537,7 +552,14 @@ fun StudioLogsPanel(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val logScrollState = rememberScrollState()
+    val logListState = rememberLazyListState()
+    val hasBoundedHeight = maxScrollHeight != Dp.Unspecified
+
+    LaunchedEffect(state.logs.size) {
+        if (state.logs.isNotEmpty()) {
+            logListState.animateScrollToItem(state.logs.lastIndex)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -587,7 +609,13 @@ fun StudioLogsPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 120.dp, max = maxScrollHeight)
+                .then(
+                    if (hasBoundedHeight) {
+                        Modifier.heightIn(min = 120.dp, max = maxScrollHeight)
+                    } else {
+                        Modifier.weight(1f)
+                    }
+                )
         ) {
             if (state.logs.isEmpty()) {
                 Text(
@@ -597,16 +625,22 @@ fun StudioLogsPanel(
                     modifier = Modifier.align(Alignment.CenterStart)
                 )
             } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(logScrollState),
+                LazyColumn(
+                    state = logListState,
+                    modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    state.logs.forEachIndexed { idx, entry ->
+                    itemsIndexed(
+                        items = state.logs,
+                        key = { _, entry -> entry.id }
+                    ) { idx, entry ->
                         TimelineLogRow(
                             entry = entry,
-                            isLast = idx == state.logs.lastIndex
+                            isLast = idx == state.logs.lastIndex,
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            )
                         )
                     }
                 }
@@ -618,16 +652,17 @@ fun StudioLogsPanel(
 @Composable
 private fun TimelineLogRow(
     entry: TimelineLogEntry,
-    isLast: Boolean
+    isLast: Boolean,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .drawBehind {
                 if (!isLast) {
                     val lineX = 9.dp.toPx()
                     drawLine(
-                        color = StudioBlueMain.copy(alpha = 0.45f),
+                        color = StudioBlueMain.copy(alpha = 0.5f),
                         start = Offset(lineX, 16.dp.toPx()),
                         end = Offset(lineX, size.height + 10.dp.toPx()),
                         strokeWidth = 2.dp.toPx(),
@@ -703,6 +738,7 @@ fun StudioResultPanel(
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val resultScrollState = rememberScrollState()
+    val hasBoundedHeight = maxScrollHeight != Dp.Unspecified
 
     Column(
         modifier = modifier
@@ -761,7 +797,13 @@ fun StudioResultPanel(
             }
         }
 
-        if (state.stepChips.isNotEmpty()) {
+        AnimatedVisibility(
+            visible = state.stepChips.isNotEmpty(),
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
+            exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
+                shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -800,7 +842,13 @@ fun StudioResultPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 110.dp, max = maxScrollHeight)
+                .then(
+                    if (hasBoundedHeight) {
+                        Modifier.heightIn(min = 110.dp, max = maxScrollHeight)
+                    } else {
+                        Modifier.weight(1f)
+                    }
+                )
                 .clip(RoundedCornerShape(12.dp))
                 .background(StudioPanelElevated)
                 .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))

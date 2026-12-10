@@ -1,5 +1,14 @@
 package org.agenticai.zero
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -51,6 +61,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -59,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import org.agenticai.zero.ui.theme.AazGuidedBridgeTheme
 import org.agenticai.zero.ui.theme.StudioBgBlack
 import org.agenticai.zero.ui.theme.StudioBlueBright
 import org.agenticai.zero.ui.theme.StudioBlueMain
@@ -140,43 +153,30 @@ fun AgenticStudioScreen(
             .background(StudioBgBlack)
             .drawBehind {
                 val step = 40.dp.toPx()
+                val lineStroke = 1.dp.toPx()
                 var x = 0f
                 while (x <= size.width) {
-                    drawLine(StudioGridLine, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                    drawLine(StudioGridLine, Offset(x, 0f), Offset(x, size.height), strokeWidth = lineStroke)
                     x += step
                 }
                 var y = 0f
                 while (y <= size.height) {
-                    drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                    drawLine(StudioGridLine, Offset(0f, y), Offset(size.width, y), strokeWidth = lineStroke)
                     y += step
                 }
             }
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .navigationBarsPadding()
-            .imePadding()
-            .padding(14.dp),
+            .imePadding(),
         contentAlignment = Alignment.TopCenter
     ) {
-        val isWide = maxWidth > 820.dp
-        val isLandscapeShort = maxWidth > maxHeight && maxHeight <= 540.dp
-        val isShortScreen = maxHeight <= 700.dp
-
-        val agentsMaxHeight = when {
-            isLandscapeShort -> 180.dp
-            isShortScreen -> 240.dp
-            isWide -> 540.dp
-            else -> 320.dp
-        }
-        val paneScrollHeight = when {
-            isLandscapeShort -> 130.dp
-            isShortScreen -> 180.dp
-            else -> 280.dp
-        }
+        val metrics = StudioLayoutMetrics.fromBounds(maxWidth, maxHeight)
 
         Column(
             modifier = Modifier
-                .widthIn(max = 1320.dp)
-                .fillMaxSize(),
+                .widthIn(max = 1440.dp)
+                .fillMaxSize()
+                .padding(metrics.outerPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             StudioHeaderPanel(
@@ -184,45 +184,91 @@ fun AgenticStudioScreen(
                 onSwitchMode = onSwitchMode
             )
 
-            if (!hasStoragePermission) {
+            AnimatedVisibility(
+                visible = !hasStoragePermission,
+                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                    expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
+                    shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow))
+            ) {
                 StudioPermissionBanner(
                     bridgeDirPath = state.bridgeDirPath,
                     onOpenSettings = onOpenPermissionSettings
                 )
             }
 
-            if (isWide) {
+            if (metrics.isWide && metrics.isFullHeightTwoPane) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
                     verticalAlignment = Alignment.Top
                 ) {
                     StudioAgentsPanel(
                         state = state,
-                        maxPanelHeight = agentsMaxHeight,
+                        maxPanelHeight = Dp.Unspecified,
                         onToggleActive = onToggleAgentActive,
                         onNewAgentNameChange = onNewAgentNameChange,
                         onNewAgentRoleChange = onNewAgentRoleChange,
                         onAddAgent = onAddAgent,
                         onDeleteAgent = onDeleteAgent,
-                        modifier = Modifier.width(290.dp)
+                        modifier = Modifier
+                            .width(metrics.agentsColumnWidth)
+                            .fillMaxHeight()
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(metrics.horizontalGap)
+                    ) {
+                        StudioLogsPanel(
+                            state = state,
+                            maxScrollHeight = Dp.Unspecified,
+                            onRefresh = onRefresh,
+                            modifier = Modifier.weight(0.46f)
+                        )
+                        StudioResultPanel(
+                            state = state,
+                            maxScrollHeight = Dp.Unspecified,
+                            onCopyResult = onCopyResult,
+                            modifier = Modifier.weight(0.54f)
+                        )
+                    }
+                }
+            } else if (metrics.isWide) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    StudioAgentsPanel(
+                        state = state,
+                        maxPanelHeight = metrics.agentsMaxHeight,
+                        onToggleActive = onToggleAgentActive,
+                        onNewAgentNameChange = onNewAgentNameChange,
+                        onNewAgentRoleChange = onNewAgentRoleChange,
+                        onAddAgent = onAddAgent,
+                        onDeleteAgent = onDeleteAgent,
+                        modifier = Modifier.width(metrics.agentsColumnWidth)
                     )
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(metrics.horizontalGap)
                     ) {
                         StudioLogsPanel(
                             state = state,
-                            maxScrollHeight = paneScrollHeight,
+                            maxScrollHeight = metrics.paneScrollHeight,
                             onRefresh = onRefresh
                         )
                         StudioResultPanel(
                             state = state,
-                            maxScrollHeight = paneScrollHeight,
+                            maxScrollHeight = metrics.paneScrollHeight,
                             onCopyResult = onCopyResult
                         )
                     }
@@ -237,7 +283,7 @@ fun AgenticStudioScreen(
                 ) {
                     StudioAgentsPanel(
                         state = state,
-                        maxPanelHeight = agentsMaxHeight,
+                        maxPanelHeight = metrics.agentsMaxHeight,
                         onToggleActive = onToggleAgentActive,
                         onNewAgentNameChange = onNewAgentNameChange,
                         onNewAgentRoleChange = onNewAgentRoleChange,
@@ -247,12 +293,12 @@ fun AgenticStudioScreen(
                     )
                     StudioLogsPanel(
                         state = state,
-                        maxScrollHeight = paneScrollHeight,
+                        maxScrollHeight = metrics.paneScrollHeight,
                         onRefresh = onRefresh
                     )
                     StudioResultPanel(
                         state = state,
-                        maxScrollHeight = paneScrollHeight,
+                        maxScrollHeight = metrics.paneScrollHeight,
                         onCopyResult = onCopyResult
                     )
                 }
@@ -348,7 +394,13 @@ private fun StudioGoalBar(
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (isRunning) {
+            AnimatedVisibility(
+                visible = isRunning,
+                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                    expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow)),
+                exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
+                    shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow))
+            ) {
                 OutlinedButton(
                     onClick = onStop,
                     modifier = Modifier
@@ -417,5 +469,74 @@ private fun StudioGoalBar(
                 )
             }
         }
+    }
+}
+
+@Preview(
+    name = "Galaxy Tab A9+ 5G Landscape (11.0\" WUXGA 1920x1200 16:10)",
+    widthDp = 1280,
+    heightDp = 800,
+    showBackground = true,
+    backgroundColor = 0xFF000000
+)
+@Composable
+private fun PreviewTabA9PlusLandscape() {
+    AazGuidedBridgeTheme {
+        AgenticStudioScreen(
+            state = AgenticStudioUiState(
+                hasStoragePermission = true,
+                headerStatusText = "Siap",
+                totalElapsedMs = 4200L,
+                logs = listOf(
+                    TimelineLogEntry("1", "12:00:01", "perencana", "Menyusun rencana maksimal 5 langkah...", false),
+                    TimelineLogEntry("2", "12:00:04", "penulis", "Langkah 2/3 selesai (2.1 dtk).", false)
+                ),
+                resultText = "Ringkasan hasil siap ditampilkan pada layar tablet WUXGA 11,0 inci."
+            ),
+            hasStoragePermission = true,
+            onOpenPermissionSettings = {},
+            onSwitchMode = {},
+            onRefresh = {},
+            onToggleAgentActive = {},
+            onNewAgentNameChange = {},
+            onNewAgentRoleChange = {},
+            onAddAgent = {},
+            onDeleteAgent = {},
+            onCopyResult = {},
+            onGoalChange = {},
+            onRun = {},
+            onStop = {},
+            onClear = {}
+        )
+    }
+}
+
+@Preview(
+    name = "Galaxy Tab A9+ 5G Portrait (11.0\" WUXGA 1200x1920 10:16)",
+    widthDp = 800,
+    heightDp = 1280,
+    showBackground = true,
+    backgroundColor = 0xFF000000
+)
+@Composable
+private fun PreviewTabA9PlusPortrait() {
+    AazGuidedBridgeTheme {
+        AgenticStudioScreen(
+            state = AgenticStudioUiState(hasStoragePermission = true),
+            hasStoragePermission = true,
+            onOpenPermissionSettings = {},
+            onSwitchMode = {},
+            onRefresh = {},
+            onToggleAgentActive = {},
+            onNewAgentNameChange = {},
+            onNewAgentRoleChange = {},
+            onAddAgent = {},
+            onDeleteAgent = {},
+            onCopyResult = {},
+            onGoalChange = {},
+            onRun = {},
+            onStop = {},
+            onClear = {}
+        )
     }
 }

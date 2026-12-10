@@ -150,7 +150,7 @@ public final class StudioModels {
 
     public static String formatSeconds(long ms) {
         long safe = Math.max(0L, ms);
-        return String.format(java.util.Locale.US, "%.1f dtk", safe / 1000.0);
+        return String.format(java.util.Locale.US, "%04.1f dtk", safe / 1000.0);
     }
 
     /** Serializer/parser JSON murni JDK standar untuk komunikasi IPC NDJSON. */

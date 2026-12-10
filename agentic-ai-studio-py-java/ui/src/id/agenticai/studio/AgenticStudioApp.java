@@ -79,10 +79,11 @@ public final class AgenticStudioApp extends JFrame {
     private JButton addAgentBtn;
 
     // Komponen Panel Log & Hasil (Kanan)
-    private final JLabel totalTimerLabel = new JLabel("0.0 dtk");
+    private final JLabel totalTimerLabel = new JLabel("00.0 dtk");
     private final JPanel timelineContainer = new JPanel();
     private JScrollPane logScrollPane;
     private final JPanel stepChipsContainer = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 8));
+    private JScrollPane stepChipsScrollPane;
     private final JTextArea resultTextArea = new JTextArea();
     private final JLabel copyFeedbackLabel = new JLabel("");
     private JButton copyResultBtn;
@@ -93,12 +94,13 @@ public final class AgenticStudioApp extends JFrame {
     private JButton clearBtn;
     private JButton runBtn;
 
-    // Tata letak responsif dua kolom <-> satu kolom
+    // Tata letak responsif dua kolom <-> satu kolom & layar pendek/landscape
     private final JPanel workspaceGridPanel = new JPanel(new GridBagLayout());
     private final JPanel rightStackPanel = new JPanel(new GridBagLayout());
     private StudioTheme.RoundedPanel logPanel;
     private StudioTheme.RoundedPanel resultPanel;
     private boolean singleColumnLayout = false;
+    private int agentsMaxHeight = 620;
 
     // Timer UI 100ms
     private final Timer uiTickTimer;
@@ -109,7 +111,7 @@ public final class AgenticStudioApp extends JFrame {
         this.uiTickTimer = new Timer(100, e -> onTimerTick());
 
         setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        setMinimumSize(new Dimension(640, 620));
+        setMinimumSize(new Dimension(520, 480));
         setPreferredSize(new Dimension(1280, 820));
 
         buildUi();
@@ -148,9 +150,13 @@ public final class AgenticStudioApp extends JFrame {
         addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
-                boolean narrow = getWidth() <= 820;
-                if (narrow != singleColumnLayout) {
+                int w = getWidth();
+                int h = getHeight();
+                boolean narrow = w <= 820;
+                int nextMaxH = (w > h && h <= 540) ? 180 : (h <= 700 ? 240 : 620);
+                if (narrow != singleColumnLayout || nextMaxH != agentsMaxHeight) {
                     singleColumnLayout = narrow;
+                    agentsMaxHeight = nextMaxH;
                     relayoutWorkspaceGrid();
                 }
             }
@@ -234,22 +240,27 @@ public final class AgenticStudioApp extends JFrame {
     private void relayoutWorkspaceGrid() {
         workspaceGridPanel.removeAll();
         GridBagConstraints gbc = new GridBagConstraints();
+        agentsPanel.setMaximumSize(new Dimension(Integer.MAX_VALUE, agentsMaxHeight));
         if (singleColumnLayout) {
+            agentsPanel.setPreferredSize(new Dimension(480, Math.min(260, agentsMaxHeight)));
+            agentsPanel.setMinimumSize(new Dimension(240, Math.min(160, agentsMaxHeight)));
+
             gbc.gridx = 0;
             gbc.gridy = 0;
             gbc.weightx = 1.0;
-            gbc.weighty = 0.38;
+            gbc.weighty = 0.36;
             gbc.fill = GridBagConstraints.BOTH;
             gbc.insets = new Insets(0, 0, 14, 0);
             workspaceGridPanel.add(agentsPanel, gbc);
 
             gbc.gridy = 1;
-            gbc.weighty = 0.62;
+            gbc.weighty = 0.64;
             gbc.insets = new Insets(0, 0, 0, 0);
             workspaceGridPanel.add(rightStackPanel, gbc);
         } else {
-            agentsPanel.setPreferredSize(new Dimension(310, 420));
-            agentsPanel.setMinimumSize(new Dimension(290, 200));
+            int prefH = Math.min(460, agentsMaxHeight);
+            agentsPanel.setPreferredSize(new Dimension(300, prefH));
+            agentsPanel.setMinimumSize(new Dimension(290, Math.min(180, agentsMaxHeight)));
 
             gbc.gridx = 0;
             gbc.gridy = 0;
@@ -263,6 +274,10 @@ public final class AgenticStudioApp extends JFrame {
             gbc.weightx = 1.0;
             gbc.insets = new Insets(0, 0, 0, 0);
             workspaceGridPanel.add(rightStackPanel, gbc);
+        }
+        int scrollCap = (agentsMaxHeight <= 180) ? 140 : (agentsMaxHeight <= 240 ? 190 : 340);
+        if (logScrollPane != null) {
+            logScrollPane.setPreferredSize(new Dimension(320, scrollCap));
         }
         workspaceGridPanel.revalidate();
         workspaceGridPanel.repaint();
@@ -363,7 +378,7 @@ public final class AgenticStudioApp extends JFrame {
         field.setFont(StudioTheme.SANS_400.deriveFont(13f));
         field.setToolTipText(tooltip);
         field.setBorder(BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(StudioTheme.PANEL_BORDER, 1),
+            new javax.swing.border.LineBorder(StudioTheme.PANEL_BORDER, 1, true),
             new EmptyBorder(6, 8, 6, 8)
         ));
         field.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
@@ -426,6 +441,17 @@ public final class AgenticStudioApp extends JFrame {
         headerRow.add(rightActions, BorderLayout.EAST);
 
         stepChipsContainer.setOpaque(false);
+        stepChipsScrollPane = new JScrollPane(
+            stepChipsContainer,
+            JScrollPane.VERTICAL_SCROLLBAR_NEVER,
+            JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED
+        );
+        stepChipsScrollPane.setOpaque(false);
+        stepChipsScrollPane.getViewport().setOpaque(false);
+        stepChipsScrollPane.setBorder(BorderFactory.createEmptyBorder());
+        stepChipsScrollPane.getHorizontalScrollBar().setUnitIncrement(16);
+        stepChipsScrollPane.setPreferredSize(new Dimension(200, 118));
+        stepChipsScrollPane.setVisible(false);
 
         resultTextArea.setEditable(false);
         resultTextArea.setLineWrap(true);
@@ -436,15 +462,24 @@ public final class AgenticStudioApp extends JFrame {
         resultTextArea.setBorder(new EmptyBorder(10, 12, 10, 12));
 
         JScrollPane resultScroll = new JScrollPane(resultTextArea);
-        resultScroll.setBackground(StudioTheme.PANEL_ELEVATED);
-        resultScroll.getViewport().setBackground(StudioTheme.PANEL_ELEVATED);
-        resultScroll.setBorder(BorderFactory.createLineBorder(StudioTheme.PANEL_BORDER, 1));
+        resultScroll.setOpaque(false);
+        resultScroll.getViewport().setOpaque(false);
+        resultScroll.setBorder(BorderFactory.createEmptyBorder());
         resultScroll.getVerticalScrollBar().setUnitIncrement(16);
+
+        StudioTheme.RoundedPanel resultBox = new StudioTheme.RoundedPanel(
+            12,
+            StudioTheme.PANEL_ELEVATED,
+            StudioTheme.PANEL_BORDER
+        );
+        resultBox.setLayout(new BorderLayout());
+        resultBox.setBorder(new EmptyBorder(2, 2, 2, 2));
+        resultBox.add(resultScroll, BorderLayout.CENTER);
 
         JPanel centerBox = new JPanel(new BorderLayout(0, 8));
         centerBox.setOpaque(false);
-        centerBox.add(stepChipsContainer, BorderLayout.NORTH);
-        centerBox.add(resultScroll, BorderLayout.CENTER);
+        centerBox.add(stepChipsScrollPane, BorderLayout.NORTH);
+        centerBox.add(resultBox, BorderLayout.CENTER);
 
         panel.add(headerRow, BorderLayout.NORTH);
         panel.add(centerBox, BorderLayout.CENTER);
@@ -491,7 +526,18 @@ public final class AgenticStudioApp extends JFrame {
         });
 
         JScrollPane inputScroll = new JScrollPane(goalInputArea);
-        inputScroll.setBorder(BorderFactory.createLineBorder(StudioTheme.PANEL_BORDER, 1));
+        inputScroll.setOpaque(false);
+        inputScroll.getViewport().setOpaque(false);
+        inputScroll.setBorder(BorderFactory.createEmptyBorder());
+
+        StudioTheme.RoundedPanel inputBox = new StudioTheme.RoundedPanel(
+            10,
+            StudioTheme.PANEL_ELEVATED,
+            StudioTheme.PANEL_BORDER
+        );
+        inputBox.setLayout(new BorderLayout());
+        inputBox.setBorder(new EmptyBorder(2, 2, 2, 2));
+        inputBox.add(inputScroll, BorderLayout.CENTER);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         actions.setOpaque(false);
@@ -511,7 +557,7 @@ public final class AgenticStudioApp extends JFrame {
         actions.add(runBtn);
 
         panel.add(title, BorderLayout.NORTH);
-        panel.add(inputScroll, BorderLayout.CENTER);
+        panel.add(inputBox, BorderLayout.CENTER);
         panel.add(actions, BorderLayout.SOUTH);
         return panel;
     }
@@ -617,7 +663,7 @@ public final class AgenticStudioApp extends JFrame {
             activeBox.setOpaque(false);
             activeBox.setForeground(nameColor);
             activeBox.setFont(StudioTheme.SANS_500.deriveFont(12f));
-            activeBox.setEnabled(!isRunning);
+            activeBox.setEnabled(!isRunning && !isZero);
             activeBox.addActionListener(e -> {
                 agent.active = activeBox.isSelected();
                 if (!isRunning) {
@@ -706,7 +752,11 @@ public final class AgenticStudioApp extends JFrame {
             chipCard.add(body, BorderLayout.CENTER);
             stepChipsContainer.add(chipCard);
         }
-        stepChipsContainer.setVisible(!stepChips.isEmpty());
+        boolean hasChips = !stepChips.isEmpty();
+        stepChipsContainer.setVisible(hasChips);
+        if (stepChipsScrollPane != null) {
+            stepChipsScrollPane.setVisible(hasChips);
+        }
         stepChipsContainer.revalidate();
         stepChipsContainer.repaint();
 
@@ -829,7 +879,7 @@ public final class AgenticStudioApp extends JFrame {
         finalResultText = "";
         totalElapsedMs = 0L;
         runStartNano = System.nanoTime();
-        totalTimerLabel.setText("0.0 dtk");
+        totalTimerLabel.setText("00.0 dtk");
 
         syncAgentInitialStatuses();
         updateControlsState();
@@ -941,7 +991,7 @@ public final class AgenticStudioApp extends JFrame {
         finalResultText = "";
         totalElapsedMs = 0L;
         runStartNano = 0L;
-        totalTimerLabel.setText("0.0 dtk");
+        totalTimerLabel.setText("00.0 dtk");
         copyFeedbackLabel.setText("");
         headerFeedbackLabel.setText("");
         setHeaderStatus("Siap", "default");

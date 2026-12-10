@@ -287,6 +287,11 @@ public final class StudioTheme {
                 g2.setStroke(new BasicStroke(1f));
                 g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1f, getHeight() - 1f, 10f, 10f));
                 g2.dispose();
+                setForeground(switch (variant) {
+                    case PRIMARY -> isEnabled() ? TEXT_PRIMARY : new Color(243, 247, 255, 145);
+                    case DANGER_SOFT -> isEnabled() ? DANGER_SOFT : new Color(247, 168, 184, 120);
+                    case OUTLINE -> isEnabled() ? BLUE_BRIGHT : new Color(125, 176, 255, 120);
+                });
                 super.paintComponent(g);
             }
         };

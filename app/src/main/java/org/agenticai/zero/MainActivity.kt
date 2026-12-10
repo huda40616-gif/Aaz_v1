@@ -25,18 +25,19 @@ class MainActivity : ComponentActivity() {
     private val bridgeViewModel: GuidedBridgeViewModel by viewModels()
     private var hasStoragePermissionState by mutableStateOf(false)
 
-    private val legacyReadPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val currentPermission = granted || GuidedBridgePermissionHelper.hasStorageReadPermission(this)
+    private val legacyStoragePermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val allGranted = results.values.all { it }
+        val currentPermission = allGranted || GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
         hasStoragePermissionState = currentPermission
         bridgeViewModel.refresh(currentPermission)
     }
 
-    private val allFilesAccessLauncher = registerForActivityResult(
+    private val settingsPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        val currentPermission = GuidedBridgePermissionHelper.hasStorageReadPermission(this)
+        val currentPermission = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
         hasStoragePermissionState = currentPermission
         bridgeViewModel.refresh(currentPermission)
     }
@@ -45,11 +46,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        hasStoragePermissionState = GuidedBridgePermissionHelper.hasStorageReadPermission(this)
+        hasStoragePermissionState = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
         bridgeViewModel.refresh(hasStoragePermissionState)
 
         if (!hasStoragePermissionState && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            legacyReadPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            runCatching {
+                legacyStoragePermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    )
+                )
+            }
         }
 
         setContent {
@@ -57,7 +65,7 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
-                        val updatedPermission = GuidedBridgePermissionHelper.hasStorageReadPermission(
+                        val updatedPermission = GuidedBridgePermissionHelper.hasStorageAccessPermission(
                             this@MainActivity
                         )
                         hasStoragePermissionState = updatedPermission
@@ -74,7 +82,8 @@ class MainActivity : ComponentActivity() {
                 GuidedBridgeAllInOne(
                     viewModel = bridgeViewModel,
                     hasStoragePermission = hasStoragePermissionState,
-                    onRequestStoragePermission = { requestStorageAccess() }
+                    onRequestStoragePermission = { requestStorageAccess() },
+                    onOpenPermissionSettings = { openAppOrAllFilesSettings() }
                 )
             }
         }
@@ -82,24 +91,58 @@ class MainActivity : ComponentActivity() {
 
     private fun requestStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            openAppOrAllFilesSettings()
+        } else {
+            val shouldOpenAppDetails = !shouldShowRequestPermissionRationale(
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) && !shouldShowRequestPermissionRationale(
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            )
+            val launched = runCatching {
+                legacyStoragePermissionsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    )
+                )
+            }.isSuccess
+
+            if (!launched || shouldOpenAppDetails) {
+                if (!launched) openAppDetailsSettings()
+            }
+        }
+    }
+
+    private fun openAppOrAllFilesSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val appSpecificIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
                 data = Uri.fromParts("package", packageName, null)
             }
             val launchedSpecific = runCatching {
-                allFilesAccessLauncher.launch(appSpecificIntent)
+                settingsPermissionLauncher.launch(appSpecificIntent)
             }.isSuccess
 
             if (!launchedSpecific) {
-                runCatching {
-                    allFilesAccessLauncher.launch(
+                val launchedGeneral = runCatching {
+                    settingsPermissionLauncher.launch(
                         Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                     )
+                }.isSuccess
+                if (!launchedGeneral) {
+                    openAppDetailsSettings()
                 }
             }
         } else {
-            runCatching {
-                legacyReadPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
             }
+            settingsPermissionLauncher.launch(intent)
         }
     }
 }

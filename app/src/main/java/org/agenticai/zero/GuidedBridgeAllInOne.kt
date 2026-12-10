@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -37,14 +38,19 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOff
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
@@ -65,6 +71,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -117,6 +125,9 @@ object GuidedBridgeConstants {
     const val ANDROID_SRC_DIR_NAME: String = "android_src"
     const val DEFAULT_IPC_CHANNEL: String = "aaz.runtime.snapshot.v1"
     const val DEFAULT_UID_PIN: Int = -1
+    const val FILE_INBOX_PROMPT: String = "inbox_prompt.txt"
+    const val FILE_RESPONSE_MD: String = "response.md"
+    const val FILE_LATEST_ANSWER: String = "latest_answer.txt"
     const val FILE_STATE_JSON: String = "state.json"
     const val FILE_SESSION_LOG: String = "session_log.md"
     const val FILE_LATEST_PATCH: String = "latest_patch.diff"
@@ -133,6 +144,7 @@ enum class DataSourceStatus {
 }
 
 enum class ArtifactTab(val label: String, val fileName: String) {
+    RESPONSE("Jawaban", GuidedBridgeConstants.FILE_RESPONSE_MD),
     SESSION_LOG("Log", GuidedBridgeConstants.FILE_SESSION_LOG),
     LATEST_PATCH("Diff", GuidedBridgeConstants.FILE_LATEST_PATCH),
     PROMPT_FOR_CLAUDE("Prompt", GuidedBridgeConstants.FILE_PROMPT_CLAUDE),
@@ -170,14 +182,31 @@ data class AndroidSrcFileEntry(
     val contentPreview: String
 )
 
+data class PromptSaveResult(
+    val success: Boolean,
+    val message: String,
+    val writtenFiles: List<String> = emptyList()
+)
+
 data class GuidedBridgeState(
     val packageName: String = GuidedBridgeConstants.PACKAGE_ID,
-    val isReadOnly: Boolean = true,
+    val isReadOnlyTelemetry: Boolean = true,
     val dataSourceStatus: DataSourceStatus = DataSourceStatus.DISCONNECTED,
     val hasStoragePermission: Boolean = false,
     val showMockPreview: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isSavingPrompt: Boolean = false,
     val bridgeDirectoryPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
+    val promptInput: String = "",
+    val syncPromptForClaude: Boolean = true,
+    val copyAsBridgeCommand: Boolean = false,
+    val promptActionFeedback: String? = null,
+    val promptActionIsError: Boolean = false,
+    val responseText: String = "",
+    val responseSourceFile: String = "Belum ada jawaban",
+    val responseLastUpdated: String = "—",
+    val isResponseViewCleared: Boolean = false,
+    val responseActionFeedback: String? = null,
     val lastStep: String = "Awaiting state.json",
     val approvalId: String = "NONE",
     val taskSummary: String = "No active bridge.py task detected yet.",
@@ -202,27 +231,110 @@ data class GuidedBridgeState(
 )
 
 object GuidedBridgePermissionHelper {
-    fun hasStorageReadPermission(context: Context): Boolean {
+    fun hasStorageAccessPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
-            ContextCompat.checkSelfPermission(
+            val readGranted = ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.READ_EXTERNAL_STORAGE
             ) == PackageManager.PERMISSION_GRANTED
+            val writeGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+            readGranted && writeGranted
         }
     }
+
+    fun hasStorageReadPermission(context: Context): Boolean = hasStorageAccessPermission(context)
 }
 
 object GuidedBridgeStorageReader {
 
     private val trackedArtifactNames = listOf(
+        GuidedBridgeConstants.FILE_INBOX_PROMPT,
+        GuidedBridgeConstants.FILE_RESPONSE_MD,
+        GuidedBridgeConstants.FILE_LATEST_ANSWER,
         GuidedBridgeConstants.FILE_STATE_JSON,
         GuidedBridgeConstants.FILE_SESSION_LOG,
         GuidedBridgeConstants.FILE_LATEST_PATCH,
         GuidedBridgeConstants.FILE_PROMPT_CLAUDE,
         GuidedBridgeConstants.FILE_DECISION_JSON
     )
+
+    fun savePromptToBridge(
+        promptText: String,
+        hasPermission: Boolean,
+        alsoUpdatePromptForClaude: Boolean,
+        bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH
+    ): PromptSaveResult {
+        val trimmed = promptText.trim()
+        if (trimmed.isEmpty()) {
+            return PromptSaveResult(
+                success = false,
+                message = "Prompt masih kosong. Tulis perintah atau pertanyaan terlebih dahulu."
+            )
+        }
+        if (!hasPermission) {
+            return PromptSaveResult(
+                success = false,
+                message = "Izin penyimpanan belum diberikan. Buka pengaturan izin terlebih dahulu."
+            )
+        }
+
+        val targetDir = resolveBridgeDirectory(bridgeDirPath)
+        val dirReady = runCatching {
+            if (!targetDir.exists()) targetDir.mkdirs() else targetDir.isDirectory
+        }.getOrDefault(false)
+
+        if (!dirReady || !targetDir.exists() || !targetDir.isDirectory) {
+            return PromptSaveResult(
+                success = false,
+                message = "Gagal mengakses atau membuat direktori ${targetDir.absolutePath}."
+            )
+        }
+
+        val writtenFiles = mutableListOf<String>()
+        val inboxFile = File(targetDir, GuidedBridgeConstants.FILE_INBOX_PROMPT)
+        val writeInboxResult = runCatching {
+            inboxFile.writeText(trimmed + "\n", Charsets.UTF_8)
+        }
+        if (writeInboxResult.isFailure) {
+            val reason = writeInboxResult.exceptionOrNull()?.localizedMessage ?: "I/O error"
+            return PromptSaveResult(
+                success = false,
+                message = "Gagal menyimpan ${GuidedBridgeConstants.FILE_INBOX_PROMPT}: $reason"
+            )
+        }
+        writtenFiles.add(inboxFile.name)
+
+        var claudeWarning = ""
+        if (alsoUpdatePromptForClaude) {
+            val claudeFile = File(targetDir, GuidedBridgeConstants.FILE_PROMPT_CLAUDE)
+            val claudeResult = runCatching {
+                claudeFile.writeText(trimmed + "\n", Charsets.UTF_8)
+            }
+            if (claudeResult.isSuccess) {
+                writtenFiles.add(claudeFile.name)
+            } else {
+                claudeWarning = " (catatan: gagal memperbarui ${claudeFile.name})"
+            }
+        }
+
+        val savedTime = formatTimestamp(System.currentTimeMillis())
+        return PromptSaveResult(
+            success = true,
+            message = "Tersimpan ke ${writtenFiles.joinToString(" & ")} (${trimmed.toByteArray().size} B) pada $savedTime$claudeWarning.",
+            writtenFiles = writtenFiles
+        )
+    }
+
+    fun formatBridgePrepareCommand(promptText: String): String {
+        val singleLine = promptText.trim().replace("\r\n", " ").replace("\n", " ")
+        val escaped = singleLine.replace("\"", "\\\"")
+        return "python3 bridge.py prepare \"$escaped\" workspace/contoh.txt"
+    }
 
     fun loadSnapshot(
         hasPermission: Boolean,
@@ -236,14 +348,14 @@ object GuidedBridgeStorageReader {
                 buildMockState(
                     hasPermission = false,
                     lastRefreshedAt = nowLabel,
-                    detail = "MOCK FALLBACK ACTIVE: Storage permission not granted yet. Grant access to read live Termux data."
+                    detail = "MOCK FALLBACK ACTIVE: Izin penyimpanan belum diberikan. Aktifkan izin untuk membaca/menulis $bridgeDirPath."
                 )
             } else {
                 buildDisconnectedState(
                     hasPermission = false,
                     bridgeDirPath = bridgeDirPath,
                     lastRefreshedAt = nowLabel,
-                    detail = "Storage permission is required to read $bridgeDirPath. Tap Grant Storage Access below."
+                    detail = "Izin penyimpanan diperlukan untuk menulis inbox_prompt.txt serta membaca response.md & state.json di $bridgeDirPath."
                 )
             }
         }
@@ -255,14 +367,14 @@ object GuidedBridgeStorageReader {
                 buildMockState(
                     hasPermission = true,
                     lastRefreshedAt = nowLabel,
-                    detail = "MOCK FALLBACK ACTIVE: Directory $resolvedDirPath not found yet. Run bridge.py in Termux first."
+                    detail = "MOCK FALLBACK ACTIVE: Direktori $resolvedDirPath belum ditemukan. Simpan prompt pertama atau jalankan bridge.py di Termux."
                 )
             } else {
                 buildDisconnectedState(
                     hasPermission = true,
                     bridgeDirPath = resolvedDirPath,
                     lastRefreshedAt = nowLabel,
-                    detail = "Directory $resolvedDirPath was not found. Run bridge.py prepare in Termux to initialize artifacts."
+                    detail = "Direktori $resolvedDirPath belum ditemukan. Jalankan bridge.py di Termux atau ketuk Simpan Prompt untuk membuatnya."
                 )
             }
         }
@@ -281,47 +393,65 @@ object GuidedBridgeStorageReader {
         val androidSrcDir = File(bridgeDir, GuidedBridgeConstants.ANDROID_SRC_DIR_NAME)
         val androidSrcEntries = scanAndroidSrcFiles(androidSrcDir)
 
+        val responseFile = File(bridgeDir, GuidedBridgeConstants.FILE_RESPONSE_MD)
+        val latestAnswerFile = File(bridgeDir, GuidedBridgeConstants.FILE_LATEST_ANSWER)
         val stateFile = File(bridgeDir, GuidedBridgeConstants.FILE_STATE_JSON)
         val logFile = File(bridgeDir, GuidedBridgeConstants.FILE_SESSION_LOG)
         val diffFile = File(bridgeDir, GuidedBridgeConstants.FILE_LATEST_PATCH)
         val promptFile = File(bridgeDir, GuidedBridgeConstants.FILE_PROMPT_CLAUDE)
         val decisionFile = File(bridgeDir, GuidedBridgeConstants.FILE_DECISION_JSON)
 
+        val responseMdText = readTextBounded(responseFile, tailLines = null)
+        val latestAnswerText = readTextBounded(latestAnswerFile, tailLines = null)
         val rawState = readTextBounded(stateFile, tailLines = null)
         val logExcerpt = readTextBounded(logFile, tailLines = 120)
         val diffExcerpt = readTextBounded(diffFile, tailLines = null)
         val promptExcerpt = readTextBounded(promptFile, tailLines = null)
         val rawDecision = readTextBounded(decisionFile, tailLines = null)
 
+        val resolvedResponse = resolveResponseContent(
+            responseFile = responseFile,
+            responseMdText = responseMdText,
+            latestAnswerFile = latestAnswerFile,
+            latestAnswerText = latestAnswerText,
+            logFile = logFile,
+            logExcerpt = logExcerpt
+        )
+
         if (!stateFile.exists() || rawState.isBlank()) {
             return if (preferMockFallback) {
                 buildMockState(
                     hasPermission = true,
                     lastRefreshedAt = nowLabel,
-                    detail = "MOCK FALLBACK ACTIVE: state.json is missing or empty in $bridgeDirPath."
+                    detail = "MOCK FALLBACK ACTIVE: state.json belum ada atau masih kosong di $resolvedDirPath."
                 )
             } else {
+                val hasAnyResponse = resolvedResponse.text.isNotBlank()
+                val status = if (hasAnyResponse) DataSourceStatus.LIVE else DataSourceStatus.DISCONNECTED
                 val layers = buildToolLayers(
-                    dataSourceStatus = DataSourceStatus.DISCONNECTED,
-                    lastStep = "Waiting for state.json",
+                    dataSourceStatus = status,
+                    lastStep = if (hasAnyResponse) "Response Ready" else "Waiting for state.json",
                     approvalId = "PENDING",
-                    targetFiles = emptyList(),
+                    targetFiles = extractTargetsFromDiff(diffExcerpt),
                     executedScripts = defaultToolScripts(),
                     androidSrcCount = androidSrcEntries.size,
                     ipcConfig = IpcRuntimeConfig()
                 )
                 GuidedBridgeState(
                     packageName = GuidedBridgeConstants.PACKAGE_ID,
-                    isReadOnly = true,
-                    dataSourceStatus = DataSourceStatus.DISCONNECTED,
+                    isReadOnlyTelemetry = true,
+                    dataSourceStatus = status,
                     hasStoragePermission = true,
                     showMockPreview = false,
-                    bridgeDirectoryPath = bridgeDirPath,
+                    bridgeDirectoryPath = resolvedDirPath,
+                    responseText = resolvedResponse.text,
+                    responseSourceFile = resolvedResponse.sourceLabel,
+                    responseLastUpdated = resolvedResponse.updatedLabel,
                     lastStep = "Waiting for state.json",
                     approvalId = "PENDING",
-                    taskSummary = "Shared directory found, but state.json has not been written by bridge.py yet.",
+                    taskSummary = "Direktori bersama tersedia, menunggu bridge.py menulis state.json.",
                     decisionStatus = parseDecisionFallback(rawDecision) ?: "NOT_READY",
-                    targetFiles = emptyList(),
+                    targetFiles = extractTargetsFromDiff(diffExcerpt),
                     executedToolScripts = defaultToolScripts(),
                     updatedAt = "—",
                     lastRefreshedAt = nowLabel,
@@ -332,8 +462,12 @@ object GuidedBridgeStorageReader {
                     sessionLogExcerpt = logExcerpt.ifBlank { "No session_log.md entries available yet." },
                     latestPatchDiffExcerpt = diffExcerpt.ifBlank { "No latest_patch.diff available yet." },
                     promptForClaudeExcerpt = promptExcerpt.ifBlank { "No prompt_for_claude.txt available yet." },
-                    rawStateJson = "state.json not found in $bridgeDirPath",
-                    statusDetail = "Connected to $bridgeDirPath, waiting for bridge.py to write state.json."
+                    rawStateJson = "state.json not found in $resolvedDirPath",
+                    statusDetail = if (hasAnyResponse) {
+                        "Membaca jawaban dari ${resolvedResponse.sourceLabel} di $resolvedDirPath (state.json belum tersedia)."
+                    } else {
+                        "Terhubung ke $resolvedDirPath, menunggu bridge.py menulis state.json atau response.md."
+                    }
                 )
             }
         }
@@ -352,11 +486,14 @@ object GuidedBridgeStorageReader {
             )
             return GuidedBridgeState(
                 packageName = GuidedBridgeConstants.PACKAGE_ID,
-                isReadOnly = true,
+                isReadOnlyTelemetry = true,
                 dataSourceStatus = DataSourceStatus.DISCONNECTED,
                 hasStoragePermission = true,
                 showMockPreview = false,
-                bridgeDirectoryPath = bridgeDirPath,
+                bridgeDirectoryPath = resolvedDirPath,
+                responseText = resolvedResponse.text,
+                responseSourceFile = resolvedResponse.sourceLabel,
+                responseLastUpdated = resolvedResponse.updatedLabel,
                 lastStep = "Parse Error",
                 approvalId = "INVALID_JSON",
                 taskSummary = "state.json could not be parsed: ${parsedResult.exceptionOrNull()?.message ?: "Malformed JSON"}",
@@ -420,11 +557,14 @@ object GuidedBridgeStorageReader {
 
         return GuidedBridgeState(
             packageName = GuidedBridgeConstants.PACKAGE_ID,
-            isReadOnly = true,
+            isReadOnlyTelemetry = true,
             dataSourceStatus = DataSourceStatus.LIVE,
             hasStoragePermission = true,
             showMockPreview = false,
             bridgeDirectoryPath = resolvedDirPath,
+            responseText = resolvedResponse.text,
+            responseSourceFile = resolvedResponse.sourceLabel,
+            responseLastUpdated = resolvedResponse.updatedLabel,
             lastStep = lastStep,
             approvalId = approvalId,
             taskSummary = taskSummary,
@@ -441,8 +581,46 @@ object GuidedBridgeStorageReader {
             latestPatchDiffExcerpt = diffExcerpt.ifBlank { "latest_patch.diff is empty or not synced yet." },
             promptForClaudeExcerpt = promptExcerpt.ifBlank { "prompt_for_claude.txt is empty or not synced yet." },
             rawStateJson = runCatching { json.toString(2) }.getOrDefault(rawState),
-            statusDetail = "Synchronized read-only snapshot from $resolvedDirPath."
+            statusDetail = "Tersinkronisasi langsung dengan $resolvedDirPath."
         )
+    }
+
+    private data class ResolvedResponse(
+        val text: String,
+        val sourceLabel: String,
+        val updatedLabel: String
+    )
+
+    private fun resolveResponseContent(
+        responseFile: File,
+        responseMdText: String,
+        latestAnswerFile: File,
+        latestAnswerText: String,
+        logFile: File,
+        logExcerpt: String
+    ): ResolvedResponse {
+        return when {
+            responseMdText.isNotBlank() -> ResolvedResponse(
+                text = responseMdText,
+                sourceLabel = GuidedBridgeConstants.FILE_RESPONSE_MD,
+                updatedLabel = formatTimestamp(responseFile.lastModified())
+            )
+            latestAnswerText.isNotBlank() -> ResolvedResponse(
+                text = latestAnswerText,
+                sourceLabel = "${GuidedBridgeConstants.FILE_LATEST_ANSWER} (fallback)",
+                updatedLabel = formatTimestamp(latestAnswerFile.lastModified())
+            )
+            logExcerpt.isNotBlank() -> ResolvedResponse(
+                text = logExcerpt,
+                sourceLabel = "${GuidedBridgeConstants.FILE_SESSION_LOG} (fallback)",
+                updatedLabel = formatTimestamp(logFile.lastModified())
+            )
+            else -> ResolvedResponse(
+                text = "",
+                sourceLabel = "Belum ada jawaban",
+                updatedLabel = "—"
+            )
+        }
     }
 
     private fun resolveBridgeDirectory(requestedPath: String): File {
@@ -543,6 +721,7 @@ object GuidedBridgeStorageReader {
         }
 
         val orchestrationPoints = listOf(
+            "inbox_prompt.txt -> bridge.py",
             "bridge.py prepare \"<task>\" [targets...]",
             "bridge.py apply --yes",
             "bridge.py status"
@@ -567,7 +746,7 @@ object GuidedBridgeStorageReader {
         val ipcPoints = listOf(
             "channel: ${ipcConfig.channelName}",
             "uid_pin: ${ipcConfig.uidPin} (${if (ipcConfig.isUidPinEnabled) "active" else "disabled by default"})",
-            "mode: READ-ONLY snapshot observer"
+            "inbox: inbox_prompt.txt • output: response.md"
         )
 
         return listOf(
@@ -576,8 +755,8 @@ object GuidedBridgeStorageReader {
                 title = "1. Layer Orkestrasi Tool AAZ",
                 roleLabel = "bridge.py (Termux Source of Truth)",
                 entryPoints = orchestrationPoints,
-                statusBadge = "$statusTag • step: $lastStep",
-                description = "Mengelola siklus step, validasi path dalam workspace/, pembuatan Approval ID ($approvalId), pratinjau/penerapan unified diff, dan penulisan log."
+                statusBadge = "$statusTag • $lastStep",
+                description = "Menerima prompt dari inbox_prompt.txt / CLI, memvalidasi path workspace/, membuat Approval ID ($approvalId), dan menulis response.md serta log."
             ),
             ToolLayerDescriptor(
                 id = "active_code",
@@ -585,15 +764,15 @@ object GuidedBridgeStorageReader {
                 roleLabel = "workspace/ • scripts/ • android-app/ • guided_bridge/",
                 entryPoints = activeCodePoints,
                 statusBadge = "${targetFiles.size} target • $androidSrcCount android_src",
-                description = "Menghimpun berkas target di workspace/, skrip build Termux, artefak state/log/diff/prompt di penyimpanan bersama, serta snapshot kode android_src/ bila ada."
+                description = "Menghimpun berkas target workspace/, skrip build Termux, state.json, response.md, session_log.md, latest_patch.diff, dan snapshot android_src/."
             ),
             ToolLayerDescriptor(
                 id = "runtime_ipc",
                 title = "3. Layer Runtime & IPC Abstrak",
-                roleLabel = "org.agenticai.zero (Read-Only Dashboard)",
+                roleLabel = "org.agenticai.zero (Prompt Inbox & Telemetry)",
                 entryPoints = ipcPoints,
-                statusBadge = "READ-ONLY",
-                description = "Menyajikan telemetri jembatan secara read-only tanpa mengubah berkas workspace/ atau artefak bridge.py dari aplikasi Android."
+                statusBadge = "INBOX + READ-ONLY",
+                description = "Menulis prompt ke inbox_prompt.txt / prompt_for_claude.txt dan memantau jawaban serta telemetri bridge.py secara aman."
             )
         )
     }
@@ -718,14 +897,17 @@ object GuidedBridgeStorageReader {
         )
         return GuidedBridgeState(
             packageName = GuidedBridgeConstants.PACKAGE_ID,
-            isReadOnly = true,
+            isReadOnlyTelemetry = true,
             dataSourceStatus = DataSourceStatus.DISCONNECTED,
             hasStoragePermission = hasPermission,
             showMockPreview = false,
             bridgeDirectoryPath = bridgeDirPath,
+            responseText = "",
+            responseSourceFile = "Belum ada jawaban",
+            responseLastUpdated = "—",
             lastStep = "DISCONNECTED",
             approvalId = "—",
-            taskSummary = "Live data unavailable. Waiting for storage permission and bridge.py artifacts.",
+            taskSummary = "Data langsung belum tersedia. Berikan izin penyimpanan dan sinkronkan berkas dari bridge.py.",
             decisionStatus = "OFFLINE",
             targetFiles = emptyList(),
             executedToolScripts = defaultToolScripts(),
@@ -740,7 +922,7 @@ object GuidedBridgeStorageReader {
             sessionLogExcerpt = "No live session_log.md loaded.",
             latestPatchDiffExcerpt = "No live latest_patch.diff loaded.",
             promptForClaudeExcerpt = "No live prompt_for_claude.txt loaded.",
-            rawStateJson = "{\n  \"status\": \"DISCONNECTED\",\n  \"read_only\": true\n}",
+            rawStateJson = "{\n  \"status\": \"DISCONNECTED\"\n}",
             statusDetail = detail
         )
     }
@@ -758,17 +940,27 @@ object GuidedBridgeStorageReader {
             }
         """.trimIndent()
 
+        val mockResponse = """
+            # [MOCK] Hasil Eksekusi bridge.py
+            Status: **APPLIED** pada `workspace/contoh.txt`
+            Approval ID: `f2275ba5-1a65-45cb-ad1d-d6c29462584c`
+
+            Ringkasan:
+            - Baris keempat (`baris_keempat`) berhasil ditambahkan ke `workspace/contoh.txt`.
+            - Ini adalah pratinjau MOCK (bukan data aktual dari `/storage/emulated/0/guided_bridge/response.md`).
+        """.trimIndent()
+
         val mockAndroidSrc = listOf(
             AndroidSrcFileEntry(
                 relativePath = "org/agenticai/zero/MainActivity.kt",
-                sizeBytes = 2480L,
+                sizeBytes = 3420L,
                 lastModifiedLabel = "Mock Preview",
                 contentPreview = """
                     // [MOCK PREVIEW] android_src/org/agenticai/zero/MainActivity.kt
                     package org.agenticai.zero
 
                     class MainActivity : ComponentActivity() {
-                        // Checks storage access & hosts GuidedBridgeAllInOne
+                        // Manages Android 8-15 storage access & hosts GuidedBridgeAllInOne
                     }
                 """.trimIndent()
             ),
@@ -796,14 +988,17 @@ object GuidedBridgeStorageReader {
 
         return GuidedBridgeState(
             packageName = GuidedBridgeConstants.PACKAGE_ID,
-            isReadOnly = true,
+            isReadOnlyTelemetry = true,
             dataSourceStatus = DataSourceStatus.MOCK,
             hasStoragePermission = hasPermission,
             showMockPreview = true,
             bridgeDirectoryPath = GuidedBridgeConstants.SHARED_DIR_PATH,
+            responseText = mockResponse,
+            responseSourceFile = "response.md (MOCK)",
+            responseLastUpdated = lastRefreshedAt,
             lastStep = "Step 5 (MOCK)",
             approvalId = "f2275ba5-1a65-45cb-ad1d-d6c29462584c",
-            taskSummary = "[MOCK PREVIEW] Tambahkan baris keempat baris_keempat pada contoh.txt — not actual Termux data.",
+            taskSummary = "[MOCK PREVIEW] Tambahkan baris keempat baris_keempat pada contoh.txt — bukan data aktual Termux.",
             decisionStatus = "SYNCED",
             targetFiles = listOf("workspace/contoh.txt"),
             executedToolScripts = defaultToolScripts(),
@@ -818,7 +1013,7 @@ object GuidedBridgeStorageReader {
             sessionLogExcerpt = """
                 # AAZ Guided Bridge Session Log [MOCK]
                 - [15:29:41] `prepare`: validated path `workspace/contoh.txt`
-                - [15:29:42] generated approval_id `APR-MOCK-20261209-01`
+                - [15:29:42] generated approval_id `f2275ba5-1a65-45cb-ad1d-d6c29462584c`
                 - [15:29:42] synced preview artifacts -> /storage/emulated/0/guided_bridge/
                 - Waiting for `python3 bridge.py apply --yes` in Termux
             """.trimIndent(),
@@ -829,13 +1024,12 @@ object GuidedBridgeStorageReader {
                  AAZ Workspace Sample
                 -Status: pending
                 +Status: prepared via bridge.py
-                +Approval: APR-MOCK-20261209-01
+                +baris_keempat
             """.trimIndent(),
             promptForClaudeExcerpt = """
                 [MOCK PROMPT EXCERPT]
-                Task: Update workspace/contoh.txt safely inside workspace/
-                Approval ID: APR-MOCK-20261209-01
-                Run `python3 bridge.py apply --yes` in Termux after review.
+                Task: Tambahkan baris keempat baris_keempat pada contoh.txt
+                Approval ID: f2275ba5-1a65-45cb-ad1d-d6c29462584c
             """.trimIndent(),
             rawStateJson = mockJson,
             statusDetail = detail
@@ -853,7 +1047,14 @@ class GuidedBridgeViewModel : ViewModel() {
     val uiState: StateFlow<GuidedBridgeState> = _uiState.asStateFlow()
 
     fun refresh(hasPermission: Boolean) {
-        val useMock = _uiState.value.showMockPreview
+        val current = _uiState.value
+        val useMock = current.showMockPreview
+        val savedPromptInput = current.promptInput
+        val savedSyncFlag = current.syncPromptForClaude
+        val savedCopyCmdFlag = current.copyAsBridgeCommand
+        val savedPromptFeedback = current.promptActionFeedback
+        val savedPromptFeedbackError = current.promptActionIsError
+
         _uiState.update { it.copy(isRefreshing = true, hasStoragePermission = hasPermission) }
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
@@ -862,11 +1063,96 @@ class GuidedBridgeViewModel : ViewModel() {
                     preferMockFallback = useMock
                 )
             }
-            _uiState.value = loaded.copy(isRefreshing = false)
+            _uiState.value = loaded.copy(
+                isRefreshing = false,
+                promptInput = savedPromptInput,
+                syncPromptForClaude = savedSyncFlag,
+                copyAsBridgeCommand = savedCopyCmdFlag,
+                promptActionFeedback = savedPromptFeedback,
+                promptActionIsError = savedPromptFeedbackError,
+                isResponseViewCleared = false,
+                responseActionFeedback = null
+            )
+        }
+    }
+
+    fun updatePromptInput(newValue: String) {
+        _uiState.update {
+            it.copy(
+                promptInput = newValue,
+                promptActionFeedback = null,
+                promptActionIsError = false
+            )
+        }
+    }
+
+    fun setSyncPromptForClaude(enabled: Boolean) {
+        _uiState.update { it.copy(syncPromptForClaude = enabled) }
+    }
+
+    fun setCopyAsBridgeCommand(enabled: Boolean) {
+        _uiState.update { it.copy(copyAsBridgeCommand = enabled) }
+    }
+
+    fun notifyPromptCopied(message: String) {
+        _uiState.update {
+            it.copy(promptActionFeedback = message, promptActionIsError = false)
+        }
+    }
+
+    fun notifyPromptActionError(message: String) {
+        _uiState.update {
+            it.copy(promptActionFeedback = message, promptActionIsError = true)
+        }
+    }
+
+    fun savePrompt(hasPermission: Boolean) {
+        val current = _uiState.value
+        _uiState.update { it.copy(isSavingPrompt = true, promptActionFeedback = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                GuidedBridgeStorageReader.savePromptToBridge(
+                    promptText = current.promptInput,
+                    hasPermission = hasPermission,
+                    alsoUpdatePromptForClaude = current.syncPromptForClaude
+                )
+            }
+            val loaded = withContext(Dispatchers.IO) {
+                GuidedBridgeStorageReader.loadSnapshot(
+                    hasPermission = hasPermission,
+                    preferMockFallback = current.showMockPreview
+                )
+            }
+            _uiState.value = loaded.copy(
+                isSavingPrompt = false,
+                isRefreshing = false,
+                promptInput = current.promptInput,
+                syncPromptForClaude = current.syncPromptForClaude,
+                copyAsBridgeCommand = current.copyAsBridgeCommand,
+                promptActionFeedback = result.message,
+                promptActionIsError = !result.success,
+                isResponseViewCleared = current.isResponseViewCleared
+            )
+        }
+    }
+
+    fun clearResponseView() {
+        _uiState.update {
+            it.copy(
+                isResponseViewCleared = true,
+                responseActionFeedback = "Tampilan jawaban dibersihkan. Tekan Refresh untuk memuat ulang berkas."
+            )
+        }
+    }
+
+    fun notifyResponseCopied() {
+        _uiState.update {
+            it.copy(responseActionFeedback = "Jawaban berhasil disalin ke clipboard.")
         }
     }
 
     fun setMockPreviewEnabled(enabled: Boolean, hasPermission: Boolean) {
+        val current = _uiState.value
         _uiState.update { it.copy(showMockPreview = enabled, isRefreshing = true) }
         viewModelScope.launch {
             val loaded = withContext(Dispatchers.IO) {
@@ -875,7 +1161,15 @@ class GuidedBridgeViewModel : ViewModel() {
                     preferMockFallback = enabled
                 )
             }
-            _uiState.value = loaded.copy(isRefreshing = false)
+            _uiState.value = loaded.copy(
+                isRefreshing = false,
+                promptInput = current.promptInput,
+                syncPromptForClaude = current.syncPromptForClaude,
+                copyAsBridgeCommand = current.copyAsBridgeCommand,
+                promptActionFeedback = current.promptActionFeedback,
+                promptActionIsError = current.promptActionIsError,
+                isResponseViewCleared = false
+            )
         }
     }
 }
@@ -885,6 +1179,7 @@ fun GuidedBridgeAllInOne(
     viewModel: GuidedBridgeViewModel,
     hasStoragePermission: Boolean,
     onRequestStoragePermission: () -> Unit,
+    onOpenPermissionSettings: () -> Unit = onRequestStoragePermission,
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -894,9 +1189,18 @@ fun GuidedBridgeAllInOne(
         hasStoragePermission = hasStoragePermission,
         onRefreshClick = { viewModel.refresh(hasStoragePermission) },
         onGrantPermissionClick = onRequestStoragePermission,
+        onOpenSettingsClick = onOpenPermissionSettings,
         onToggleMockFallback = { enableMock ->
             viewModel.setMockPreviewEnabled(enableMock, hasStoragePermission)
         },
+        onPromptInputChange = { viewModel.updatePromptInput(it) },
+        onToggleSyncPromptForClaude = { viewModel.setSyncPromptForClaude(it) },
+        onToggleCopyAsBridgeCommand = { viewModel.setCopyAsBridgeCommand(it) },
+        onSavePromptClick = { viewModel.savePrompt(hasStoragePermission) },
+        onPromptCopied = { msg -> viewModel.notifyPromptCopied(msg) },
+        onPromptError = { msg -> viewModel.notifyPromptActionError(msg) },
+        onCopyResponseClick = { viewModel.notifyResponseCopied() },
+        onClearResponseClick = { viewModel.clearResponseView() },
         modifier = modifier
     )
 }
@@ -907,10 +1211,19 @@ fun GuidedBridgeDashboardScreen(
     hasStoragePermission: Boolean,
     onRefreshClick: () -> Unit,
     onGrantPermissionClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
     onToggleMockFallback: (Boolean) -> Unit,
+    onPromptInputChange: (String) -> Unit,
+    onToggleSyncPromptForClaude: (Boolean) -> Unit,
+    onToggleCopyAsBridgeCommand: (Boolean) -> Unit,
+    onSavePromptClick: () -> Unit,
+    onPromptCopied: (String) -> Unit,
+    onPromptError: (String) -> Unit,
+    onCopyResponseClick: () -> Unit,
+    onClearResponseClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(ArtifactTab.SESSION_LOG) }
+    var selectedTab by rememberSaveable { mutableStateOf(ArtifactTab.RESPONSE) }
     var selectedAndroidSrcIndex by rememberSaveable { mutableStateOf(0) }
     val colorScheme = MaterialTheme.colorScheme
 
@@ -948,9 +1261,32 @@ fun GuidedBridgeDashboardScreen(
                             state = state,
                             hasStoragePermission = hasStoragePermission,
                             onGrantPermissionClick = onGrantPermissionClick,
+                            onOpenSettingsClick = onOpenSettingsClick,
                             onToggleMockFallback = onToggleMockFallback
                         )
                     }
+                }
+
+                item {
+                    PromptComposerCard(
+                        state = state,
+                        hasStoragePermission = hasStoragePermission,
+                        onPromptInputChange = onPromptInputChange,
+                        onToggleSyncPromptForClaude = onToggleSyncPromptForClaude,
+                        onToggleCopyAsBridgeCommand = onToggleCopyAsBridgeCommand,
+                        onSavePromptClick = onSavePromptClick,
+                        onPromptCopied = onPromptCopied,
+                        onPromptError = onPromptError
+                    )
+                }
+
+                item {
+                    ResponseOutputCard(
+                        state = state,
+                        onRefreshClick = onRefreshClick,
+                        onCopyResponseClick = onCopyResponseClick,
+                        onClearResponseClick = onClearResponseClick
+                    )
                 }
 
                 item {
@@ -1120,6 +1456,427 @@ private fun DashboardHeroHeader(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PromptComposerCard(
+    state: GuidedBridgeState,
+    hasStoragePermission: Boolean,
+    onPromptInputChange: (String) -> Unit,
+    onToggleSyncPromptForClaude: (Boolean) -> Unit,
+    onToggleCopyAsBridgeCommand: (Boolean) -> Unit,
+    onSavePromptClick: () -> Unit,
+    onPromptCopied: (String) -> Unit,
+    onPromptError: (String) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        modifier = Modifier.testTag("prompt_composer_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EditNote,
+                        contentDescription = stringResource(R.string.title_prompt_composer),
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.title_prompt_composer),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = GuidedBridgeConstants.FILE_INBOX_PROMPT,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.primary
+                )
+            }
+
+            OutlinedTextField(
+                value = state.promptInput,
+                onValueChange = onPromptInputChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 120.dp, max = 240.dp)
+                    .testTag("prompt_input_field"),
+                placeholder = {
+                    Text(
+                        text = stringResource(R.string.hint_prompt_input),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp
+                ),
+                minLines = 4,
+                maxLines = 8,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.7f),
+                    focusedContainerColor = colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    unfocusedContainerColor = colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                )
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = state.syncPromptForClaude,
+                    onClick = { onToggleSyncPromptForClaude(!state.syncPromptForClaude) },
+                    label = {
+                        Text(
+                            text = "Sinkronkan prompt_for_claude.txt",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colorScheme.primaryContainer,
+                        selectedLabelColor = colorScheme.onPrimaryContainer
+                    )
+                )
+                FilterChip(
+                    selected = state.copyAsBridgeCommand,
+                    onClick = { onToggleCopyAsBridgeCommand(!state.copyAsBridgeCommand) },
+                    label = {
+                        Text(
+                            text = "Salin sebagai perintah bridge.py",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colorScheme.secondaryContainer,
+                        selectedLabelColor = colorScheme.onSecondaryContainer
+                    )
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onSavePromptClick,
+                    enabled = !state.isSavingPrompt,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("save_prompt_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    )
+                ) {
+                    if (state.isSavingPrompt) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Save,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_save_prompt),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val trimmed = state.promptInput.trim()
+                        if (trimmed.isEmpty()) {
+                            onPromptError("Belum ada teks prompt untuk disalin.")
+                        } else {
+                            val payload = if (state.copyAsBridgeCommand) {
+                                GuidedBridgeStorageReader.formatBridgePrepareCommand(trimmed)
+                            } else {
+                                trimmed
+                            }
+                            clipboardManager.setText(AnnotatedString(payload))
+                            onPromptCopied(
+                                if (state.copyAsBridgeCommand) {
+                                    "Perintah bridge.py prepare disalin ke clipboard."
+                                } else {
+                                    "Teks prompt disalin ke clipboard."
+                                }
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("copy_prompt_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colorScheme.outline)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_copy_command),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.onSurface
+                    )
+                }
+            }
+
+            if (!hasStoragePermission) {
+                Text(
+                    text = "Catatan: Simpan Prompt membutuhkan izin akses penyimpanan terlebih dahulu.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.error
+                )
+            }
+
+            val feedback = state.promptActionFeedback
+            if (!feedback.isNullOrBlank()) {
+                val feedbackColor = if (state.promptActionIsError) colorScheme.error else colorScheme.secondary
+                val feedbackContainer = if (state.promptActionIsError) {
+                    colorScheme.errorContainer.copy(alpha = 0.55f)
+                } else {
+                    colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = feedbackContainer,
+                    border = BorderStroke(1.dp, feedbackColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("prompt_save_status")
+                ) {
+                    Text(
+                        text = feedback,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ResponseOutputCard(
+    state: GuidedBridgeState,
+    onRefreshClick: () -> Unit,
+    onCopyResponseClick: () -> Unit,
+    onClearResponseClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    val displayedResponse = if (state.isResponseViewCleared) {
+        ""
+    } else {
+        state.responseText
+    }
+    val hasDisplayableContent = displayedResponse.isNotBlank()
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, colorScheme.secondary.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        modifier = Modifier.testTag("response_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Forum,
+                        contentDescription = stringResource(R.string.title_response_panel),
+                        tint = colorScheme.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = stringResource(R.string.title_response_panel),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Sumber: ${state.responseSourceFile} • Update: ${state.responseLastUpdated}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onRefreshClick,
+                    enabled = !state.isRefreshing,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("response_refresh_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.action_refresh),
+                        tint = colorScheme.primary
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 110.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    .border(
+                        width = 1.dp,
+                        color = colorScheme.outline.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .padding(14.dp)
+            ) {
+                if (hasDisplayableContent) {
+                    SelectionContainer {
+                        Text(
+                            text = displayedResponse,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 19.sp
+                            ),
+                            color = colorScheme.onSurface,
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (state.isResponseViewCleared) {
+                            "Tampilan jawaban dibersihkan. Tekan Refresh untuk membaca ulang response.md / latest_answer.txt / session_log.md."
+                        } else {
+                            "Belum ada jawaban di ${state.bridgeDirectoryPath}/response.md, latest_answer.txt, maupun session_log.md. Jalankan bridge.py di Termux lalu tekan Refresh."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (hasDisplayableContent) {
+                            clipboardManager.setText(AnnotatedString(displayedResponse))
+                            onCopyResponseClick()
+                        }
+                    },
+                    enabled = hasDisplayableContent,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("copy_response_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.secondary,
+                        contentColor = colorScheme.onSecondary
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_copy_response),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onClearResponseClick,
+                    enabled = hasDisplayableContent,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("clear_response_view_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, colorScheme.outline)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ClearAll,
+                        contentDescription = null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.action_clear_view),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colorScheme.onSurface
+                    )
+                }
+            }
+
+            val responseFeedback = state.responseActionFeedback
+            if (!responseFeedback.isNullOrBlank()) {
+                Text(
+                    text = responseFeedback,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.secondary
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun StatusBadgePill(
     text: String,
@@ -1171,6 +1928,7 @@ private fun ConnectionFallbackBanner(
     state: GuidedBridgeState,
     hasStoragePermission: Boolean,
     onGrantPermissionClick: () -> Unit,
+    onOpenSettingsClick: () -> Unit,
     onToggleMockFallback: (Boolean) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1178,9 +1936,9 @@ private fun ConnectionFallbackBanner(
     val accentColor = if (isMock) colorScheme.tertiary else colorScheme.error
     val containerColor = if (isMock) colorScheme.tertiaryContainer else colorScheme.errorContainer
     val title = when {
-        !hasStoragePermission -> "Storage Access Required"
-        isMock -> "Mock Fallback Mode (Not Live Data)"
-        else -> "Waiting for Termux Bridge Sync"
+        !hasStoragePermission -> "Izin Akses Penyimpanan Diperlukan"
+        isMock -> "Mode Mock Fallback (Bukan Data Aktual)"
+        else -> "Menunggu Sinkronisasi Termux Bridge"
     }
 
     Card(
@@ -1257,6 +2015,27 @@ private fun ConnectionFallbackBanner(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(text = stringResource(R.string.action_grant_permission))
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenSettingsClick,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_permission_settings_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.6f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Setelan Aplikasi",
+                            color = colorScheme.onSurface
+                        )
                     }
                 }
 
@@ -1704,7 +2483,7 @@ private fun TargetFilesAndArtifactsCard(
             HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.4f))
 
             Text(
-                text = "${stringResource(R.string.label_artifacts)} (Ketuk untuk pratinjau read-only)",
+                text = "${stringResource(R.string.label_artifacts)} (Ketuk untuk pratinjau)",
                 style = MaterialTheme.typography.titleSmall,
                 color = colorScheme.onSurfaceVariant
             )
@@ -1714,9 +2493,12 @@ private fun TargetFilesAndArtifactsCard(
             ) {
                 state.artifacts.forEach { artifact ->
                     val targetTab = when (artifact.fileName) {
+                        GuidedBridgeConstants.FILE_RESPONSE_MD,
+                        GuidedBridgeConstants.FILE_LATEST_ANSWER -> ArtifactTab.RESPONSE
                         GuidedBridgeConstants.FILE_SESSION_LOG -> ArtifactTab.SESSION_LOG
                         GuidedBridgeConstants.FILE_LATEST_PATCH -> ArtifactTab.LATEST_PATCH
-                        GuidedBridgeConstants.FILE_PROMPT_CLAUDE -> ArtifactTab.PROMPT_FOR_CLAUDE
+                        GuidedBridgeConstants.FILE_PROMPT_CLAUDE,
+                        GuidedBridgeConstants.FILE_INBOX_PROMPT -> ArtifactTab.PROMPT_FOR_CLAUDE
                         GuidedBridgeConstants.FILE_STATE_JSON -> ArtifactTab.STATE_JSON
                         else -> null
                     }
@@ -1833,15 +2615,15 @@ private fun ArtifactExcerptInspectorCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Code & Artifact Inspector (Read-Only)",
+                    text = "Code & Artifact Inspector",
                     style = MaterialTheme.typography.titleMedium,
                     color = colorScheme.onSurface
                 )
                 Text(
-                    text = if (selectedTab == ArtifactTab.ANDROID_SRC && activeSrcFile != null) {
-                        activeSrcFile.relativePath
-                    } else {
-                        selectedTab.fileName
+                    text = when {
+                        selectedTab == ArtifactTab.ANDROID_SRC && activeSrcFile != null -> activeSrcFile.relativePath
+                        selectedTab == ArtifactTab.RESPONSE -> state.responseSourceFile
+                        else -> selectedTab.fileName
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = colorScheme.primary,
@@ -1928,6 +2710,9 @@ private fun ArtifactExcerptInspectorCard(
                     label = "artifact_tab_crossfade"
                 ) { (activeTab, srcIdx) ->
                     val tabText = when (activeTab) {
+                        ArtifactTab.RESPONSE -> state.responseText.ifBlank {
+                            "Belum ada jawaban di response.md, latest_answer.txt, atau session_log.md."
+                        }
                         ArtifactTab.SESSION_LOG -> state.sessionLogExcerpt
                         ArtifactTab.LATEST_PATCH -> state.latestPatchDiffExcerpt
                         ArtifactTab.PROMPT_FOR_CLAUDE -> state.promptForClaudeExcerpt

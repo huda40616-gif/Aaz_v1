@@ -103,8 +103,13 @@ data class AgenticStudioUiState(
     val totalElapsedMs: Long = 0L,
     val activeRunId: String? = null,
     val daemonStatus: BridgeDaemonStatus = BridgeDaemonStatus(),
-    val bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH
-)
+    val bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
+    val providerConfig: AiProviderConfig = AiProviderConfig(),
+    val showProviderDialog: Boolean = false
+) {
+    val isUsingPlaceholderProvider: Boolean
+        get() = providerConfig.kind == AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER
+}
 
 object StudioDefaults {
     fun defaultAgents(): List<AgentProfile> = listOf(

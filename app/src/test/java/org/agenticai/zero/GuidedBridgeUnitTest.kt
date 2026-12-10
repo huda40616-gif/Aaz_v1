@@ -1,6 +1,7 @@
 package org.agenticai.zero
 
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -59,95 +60,110 @@ class GuidedBridgeUnitTest {
     }
 
     @Test
-    fun `writeInboxPromptAtomic and readSnapshot handle zero vs multi payload, events, and response`() {
-        val tempDir = createTempDirCompat()
-        try {
-            val agents = StudioDefaults.defaultAgents()
-
-            val noPerm = GuidedBridgeIpc.writeInboxPromptAtomic(
-                bridgeDirPath = tempDir.absolutePath,
-                mode = StudioMode.ZERO,
-                goal = "Ringkas artikel",
-                agents = agents,
-                runId = "run-0",
-                hasPermission = false
-            )
-            assertFalse(noPerm.success)
-
-            val zeroRes = GuidedBridgeIpc.writeInboxPromptAtomic(
-                bridgeDirPath = tempDir.absolutePath,
-                mode = StudioMode.ZERO,
-                goal = "Jelaskan arsitektur bridge",
-                agents = agents,
-                runId = "run-1",
-                hasPermission = true
-            )
-            assertTrue(zeroRes.success)
-            val inboxFile = File(tempDir, "inbox_prompt.txt")
-            assertEquals("Jelaskan arsitektur bridge", inboxFile.readText().trim())
-            assertFalse(File(tempDir, "inbox_prompt.txt.tmp").exists())
-
-            val multiRes = GuidedBridgeIpc.writeInboxPromptAtomic(
-                bridgeDirPath = tempDir.absolutePath,
-                mode = StudioMode.MULTI,
-                goal = "Buat ringkasan rilis",
-                agents = agents,
-                runId = "run-2",
-                hasPermission = true
-            )
-            assertTrue(multiRes.success)
-            val multiPayload = inboxFile.readText()
-            assertTrue(multiPayload.contains("# run_id: run-2"))
-            assertTrue(multiPayload.contains("# agents_json:"))
-            assertTrue(multiPayload.contains("/multi Buat ringkasan rilis"))
-
-            File(tempDir, "status.json").writeText(
-                """{"status":"done","mode":"multi","step":"completed","ts":"2026-12-09T12:00:00Z","proxy":{"healthy":true}}"""
-            )
-            File(tempDir, "events.jsonl").writeText(
-                listOf(
-                    """{"ts":"2026-12-09T12:00:01Z","event":"agent_status","mode":"multi","detail":{"agent":"Perencana","status":"bekerja"}}""",
-                    """{"ts":"2026-12-09T12:00:02Z","event":"step_chip","mode":"multi","detail":{"step":1,"agent":"Penulis","task":"Tulis","output":"Draf selesai","duration_ms":1200}}""",
-                    """{"ts":"2026-12-09T12:00:03Z","event":"prompt_completed","mode":"multi","detail":{"elapsed_sec":1.5}}"""
-                ).joinToString("\n") + "\n"
-            )
-            File(tempDir, "response.md").writeText(
-                """
-                # Hasil
-                - Prompt: Buat ringkasan rilis
-                - Mode: multi
-                - Waktu: 1.5 dtk
-
-                ## Jawaban
-                Ringkasan rilis final siap digunakan.
-                """.trimIndent()
-            )
-
-            val snap = GuidedBridgeIpc.readSnapshot(
-                bridgeDirPath = tempDir.absolutePath,
-                hasPermission = true,
-                eventOffsetLines = 0
-            )
-            assertTrue(snap.available)
-            assertEquals("done", snap.daemonStatus.status)
-            assertEquals(3, snap.nextEventOffset)
-            assertEquals(3, snap.newEvents.size)
-            assertEquals("Ringkasan rilis final siap digunakan.", snap.responseText)
-            assertFalse(snap.responseIsError)
-        } finally {
-            tempDir.deleteRecursively()
+    fun `direct zero and multi agent orchestration runs via swappable AiServiceProvider without bridge files`() = runTest {
+        val capturedRequests = mutableListOf<AiCompletionRequest>()
+        val fakeProvider = object : AiServiceProvider {
+            override val providerId: String = "fake_test"
+            override suspend fun generate(request: AiCompletionRequest): String {
+                capturedRequests += request
+                return when {
+                    request.expectJson -> """
+                        ```json
+                        {
+                          "steps": [
+                            {"agent": "Peneliti", "task": "Riset topik"},
+                            {"agent": "Penulis", "task": "Susun ringkasan"}
+                          ]
+                        }
+                        ```
+                    """.trimIndent()
+                    request.systemPrompt.contains("Peneliti") -> "Temuan riset utama"
+                    request.systemPrompt.contains("Penulis") -> "Ringkasan final siap"
+                    else -> "Jawaban Zero langsung"
+                }
+            }
         }
+
+        val orchestrator = AgenticOrchestrator(fakeProvider)
+        val config = AiProviderConfig(
+            kind = AiProviderKind.OPENAI_COMPATIBLE_HTTP,
+            endpoint = "http://127.0.0.1:3001/v1",
+            model = "gpt-4o-mini"
+        )
+
+        val zeroEvents = mutableListOf<OrchestratorEvent>()
+        val zeroResult = orchestrator.execute(
+            mode = StudioMode.ZERO,
+            goal = "Jelaskan bridge",
+            agents = StudioDefaults.defaultAgents(),
+            providerConfig = config,
+            onEvent = { zeroEvents += it }
+        )
+        assertEquals("Jawaban Zero langsung", zeroResult.finalText)
+
+        capturedRequests.clear()
+        val multiEvents = mutableListOf<OrchestratorEvent>()
+        val multiResult = orchestrator.execute(
+            mode = StudioMode.MULTI,
+            goal = "Buat ringkasan rilis",
+            agents = StudioDefaults.defaultAgents(),
+            providerConfig = config,
+            onEvent = { multiEvents += it }
+        )
+        assertEquals("Ringkasan final siap", multiResult.finalText)
+        assertEquals(3, capturedRequests.size)
+        // Penulis step must receive Peneliti's previous output
+        assertTrue(capturedRequests[2].userPrompt.contains("Temuan riset utama"))
+        val chips = multiEvents.filterIsInstance<OrchestratorEvent.StepCompleted>().map { it.chip }
+        assertEquals(2, chips.size)
+        assertEquals("Peneliti", chips[0].agentName)
+        assertEquals("Penulis", chips[1].agentName)
     }
 
     @Test
-    fun `viewmodel manages mode guard, custom agents, runGoal, stopExecution, and clearAll`() = runTest {
+    fun `invalid planner JSON falls back to first active agent and records log notice`() = runTest {
+        val agents = StudioDefaults.defaultAgents().map {
+            if (it.name == "Perencana") it.copy(active = false) else it
+        }
+        val fakeProvider = object : AiServiceProvider {
+            override val providerId: String = "fake_fallback"
+            override suspend fun generate(request: AiCompletionRequest): String {
+                return if (request.expectJson) "ini bukan json valid" else "Hasil dari Peneliti"
+            }
+        }
+        val orchestrator = AgenticOrchestrator(fakeProvider)
+        val events = mutableListOf<OrchestratorEvent>()
+        val outcome = orchestrator.execute(
+            mode = StudioMode.MULTI,
+            goal = "Analisis singkat",
+            agents = agents,
+            providerConfig = AiProviderConfig(),
+            onEvent = { events += it }
+        )
+        assertEquals("Hasil dari Peneliti", outcome.finalText)
+        val logs = events.filterIsInstance<OrchestratorEvent.Log>()
+        assertTrue(logs.any { it.message.contains("Rencana JSON tidak valid atau kosong") && it.message.contains("Peneliti") })
+    }
+
+    @Test
+    fun `viewmodel runs direct execution without storage permission, guards mode switch, and stops cleanly`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val tempDir = createTempDirCompat()
+        val gate = CompletableDeferred<String>()
+
+        val controlledProvider = object : AiServiceProvider {
+            override val providerId: String = "controlled_test"
+            override suspend fun generate(request: AiCompletionRequest): String {
+                return gate.await()
+            }
+        }
+
         try {
             val viewModel = GuidedBridgeViewModel(
                 bridgeDirPath = tempDir.absolutePath,
-                ioDispatcher = dispatcher
+                ioDispatcher = dispatcher,
+                aiProvider = controlledProvider
             )
 
             // Custom agent add & builtin deletion guard
@@ -164,29 +180,29 @@ class GuidedBridgeUnitTest {
             viewModel.deleteCustomAgent(customId)
             assertEquals(4, viewModel.uiState.value.agents.size)
 
-            // Start runGoal
+            // Direct execution works WITHOUT storage permission and WITHOUT writing inbox_prompt.txt
             viewModel.updateGoalInput("Susun panduan ringkas")
-            viewModel.runGoal(hasPermission = true)
+            viewModel.runGoal(hasPermission = false)
             runCurrent()
             advanceTimeBy(50)
             runCurrent()
 
             assertTrue(viewModel.uiState.value.isRunning)
-            assertTrue(File(tempDir, "inbox_prompt.txt").readText().contains("/multi Susun panduan ringkas"))
+            assertFalse(File(tempDir, "inbox_prompt.txt").exists())
 
             // Mode switch rejected while running
             viewModel.switchMode(StudioMode.ZERO)
             assertEquals(StudioMode.MULTI, viewModel.uiState.value.mode)
             assertTrue(viewModel.uiState.value.headerFeedback?.contains("Tidak dapat mengganti mode") == true)
 
-            // Stop execution writes cancel.flag cleanly
-            viewModel.stopExecution(hasPermission = true)
+            // Stop execution cancels directly without waiting on bridge
+            viewModel.stopExecution(hasPermission = false)
             advanceUntilIdle()
 
             assertFalse(viewModel.uiState.value.isRunning)
             assertEquals("Dihentikan", viewModel.uiState.value.headerStatusText)
             assertEquals(HeaderBadgeKind.ABORTED, viewModel.uiState.value.headerBadgeKind)
-            assertTrue(File(tempDir, "cancel.flag").exists())
+            assertEquals("Dihentikan oleh pengguna", viewModel.uiState.value.headerFeedback)
 
             // Clear resets logs, chips, and result
             viewModel.clearAll()
@@ -195,7 +211,41 @@ class GuidedBridgeUnitTest {
             assertEquals("", viewModel.uiState.value.resultText)
             assertNull(viewModel.uiState.value.headerFeedback)
         } finally {
+            gate.cancel()
             Dispatchers.resetMain()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `openai compatible url helper and optional bridge IPC remain intact`() {
+        assertEquals(
+            "http://127.0.0.1:3001/v1/chat/completions",
+            OpenAiCompatibleHttpProvider.resolveChatCompletionsUrl("http://127.0.0.1:3001/v1")
+        )
+        assertEquals(
+            "https://api.example.com/v1/chat/completions",
+            OpenAiCompatibleHttpProvider.resolveChatCompletionsUrl("https://api.example.com")
+        )
+        val extracted = OpenAiCompatibleHttpProvider.extractChatCompletionText(
+            """{"choices":[{"message":{"content":"Halo dari endpoint"}}]}"""
+        )
+        assertEquals("Halo dari endpoint", extracted)
+
+        val tempDir = createTempDirCompat()
+        try {
+            val agents = StudioDefaults.defaultAgents()
+            val multiRes = GuidedBridgeIpc.writeInboxPromptAtomic(
+                bridgeDirPath = tempDir.absolutePath,
+                mode = StudioMode.MULTI,
+                goal = "Uji ekosistem bridge",
+                agents = agents,
+                runId = "run-bridge",
+                hasPermission = true
+            )
+            assertTrue(multiRes.success)
+            assertTrue(File(tempDir, "inbox_prompt.txt").readText().contains("/multi Uji ekosistem bridge"))
+        } finally {
             tempDir.deleteRecursively()
         }
     }

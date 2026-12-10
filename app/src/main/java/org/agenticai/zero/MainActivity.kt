@@ -52,17 +52,8 @@ class MainActivity : ComponentActivity() {
         DisplayRefreshHelper.applyPreferredRefreshRate(this)
 
         hasStoragePermissionState = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
-        bridgeViewModel.refresh(hasStoragePermissionState)
-
-        if (!hasStoragePermissionState && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            runCatching {
-                legacyStoragePermissionsLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.READ_EXTERNAL_STORAGE,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    )
-                )
-            }
+        if (hasStoragePermissionState) {
+            bridgeViewModel.refresh(true)
         }
 
         setContent {

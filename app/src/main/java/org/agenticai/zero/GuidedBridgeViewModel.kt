@@ -1,7 +1,9 @@
 package org.agenticai.zero
 
-import java.util.Locale
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -13,24 +15,29 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 
 class GuidedBridgeViewModel(
     private val bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val aiProvider: AiServiceProvider = SwappableAiProviderRegistry()
 ) : ViewModel() {
 
+    private val orchestrator = AgenticOrchestrator(aiProvider)
     private val _uiState = MutableStateFlow(AgenticStudioUiState(bridgeDirPath = bridgeDirPath))
     val uiState: StateFlow<AgenticStudioUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
-    private var pollJob: Job? = null
+    private var executionJob: Job? = null
     private var runStartedEpochMs: Long = 0L
     private var eventOffsetLines: Int = 0
     private var baselineResponseStamp: String = ""
 
+    /**
+     * Penyegaran opsional berkas bridge Termux bila pengguna memilih membaca status/jawaban
+     * dari /storage/emulated/0/guided_bridge/ (eksekusi normal tidak bergantung pada bridge).
+     */
     fun refresh(hasPermission: Boolean, isAutoRefresh: Boolean = false) {
+        if (_uiState.value.isRunning) return
         if (!isAutoRefresh) {
             _uiState.update { it.copy(isRefreshing = true, hasStoragePermission = hasPermission) }
         } else {
@@ -45,7 +52,7 @@ class GuidedBridgeViewModel(
                     eventOffsetLines = eventOffsetLines
                 )
             }
-            applySnapshot(snapshot, hasPermission)
+            applyOptionalBridgeSnapshot(snapshot, hasPermission, isAutoRefresh)
         }
     }
 
@@ -74,6 +81,35 @@ class GuidedBridgeViewModel(
                 headerFeedback = null,
                 headerFeedbackIsError = false,
                 logs = it.logs + entry
+            )
+        }
+    }
+
+    fun openProviderDialog() {
+        if (_uiState.value.isRunning) return
+        _uiState.update { it.copy(showProviderDialog = true) }
+    }
+
+    fun dismissProviderDialog() {
+        _uiState.update { it.copy(showProviderDialog = false) }
+    }
+
+    fun updateProviderConfig(newConfig: AiProviderConfig) {
+        if (_uiState.value.isRunning) return
+        val logEntry = TimelineLogEntry(
+            id = "log-${System.nanoTime()}",
+            timeLabel = GuidedBridgeIpc.formatCurrentTime(),
+            agentLabel = "sistem",
+            message = "Penyedia AI diatur ke: ${newConfig.kind.label} (${newConfig.model.ifBlank { "default" }}).",
+            isError = false
+        )
+        _uiState.update {
+            it.copy(
+                providerConfig = newConfig,
+                showProviderDialog = false,
+                headerFeedback = null,
+                headerFeedbackIsError = false,
+                logs = it.logs + logEntry
             )
         }
     }
@@ -172,7 +208,11 @@ class GuidedBridgeViewModel(
         _uiState.update { it.copy(agents = it.agents.filterNot { ag -> ag.id == agentId }) }
     }
 
-    fun runGoal(hasPermission: Boolean) {
+    /**
+     * Menjalankan tujuan langsung dari Android melalui [AgenticOrchestrator] dan [AiServiceProvider]
+     * tanpa memerlukan berkas bridge atau izin penyimpanan eksternal.
+     */
+    fun runGoal(@Suppress("UNUSED_PARAMETER") hasPermission: Boolean = true) {
         val current = _uiState.value
         if (current.isRunning) return
 
@@ -182,28 +222,6 @@ class GuidedBridgeViewModel(
                 it.copy(
                     headerFeedback = "Masukkan tujuan terlebih dahulu sebelum menjalankan.",
                     headerFeedbackIsError = true
-                )
-            }
-            return
-        }
-
-        if (!hasPermission) {
-            val errMsg = "Izin belum diberikan untuk mengakses direktori bridge."
-            val errLog = TimelineLogEntry(
-                id = "log-${System.nanoTime()}",
-                timeLabel = GuidedBridgeIpc.formatCurrentTime(),
-                agentLabel = "sistem",
-                message = errMsg,
-                isError = true
-            )
-            _uiState.update {
-                it.copy(
-                    hasStoragePermission = false,
-                    headerStatusText = "Izin diperlukan",
-                    headerBadgeKind = HeaderBadgeKind.ERROR,
-                    headerFeedback = errMsg,
-                    headerFeedbackIsError = true,
-                    logs = it.logs + errLog
                 )
             }
             return
@@ -251,7 +269,6 @@ class GuidedBridgeViewModel(
 
         _uiState.update {
             it.copy(
-                hasStoragePermission = true,
                 isRunning = true,
                 activeRunId = runId,
                 headerStatusText = "Berjalan - ${current.mode.label}",
@@ -263,66 +280,97 @@ class GuidedBridgeViewModel(
                 agents = resetAgents,
                 stepChips = emptyList(),
                 resultText = "",
+                resultSourceLabel = current.providerConfig.kind.label,
                 totalElapsedMs = 0L,
                 logs = it.logs + goalLog
             )
         }
 
-        viewModelScope.launch {
-            val submitResult = withContext(ioDispatcher) {
-                GuidedBridgeIpc.writeInboxPromptAtomic(
-                    bridgeDirPath = bridgeDirPath,
+        startTimerTicker()
+
+        executionJob?.cancel()
+        executionJob = viewModelScope.launch {
+            try {
+                val outcome = orchestrator.execute(
                     mode = current.mode,
                     goal = goal,
                     agents = resetAgents,
-                    runId = runId,
-                    hasPermission = hasPermission
+                    providerConfig = current.providerConfig,
+                    onEvent = { evt -> applyOrchestratorEvent(evt) }
                 )
-            }
 
-            if (!submitResult.success) {
-                val translated = StudioDefaults.translateErrorToIndonesian(submitResult.message)
+                stopTimerTicker()
+                runStartedEpochMs = 0L
+                val finalMs = maxOf(outcome.totalMs, _uiState.value.totalElapsedMs)
+
+                _uiState.update { state ->
+                    state.copy(
+                        isRunning = false,
+                        activeRunId = null,
+                        headerStatusText = "Selesai",
+                        headerBadgeKind = HeaderBadgeKind.DONE,
+                        resultText = outcome.finalText,
+                        totalElapsedMs = finalMs
+                    )
+                }
+            } catch (_: CancellationException) {
+                // Pembatalan pengguna ditangani oleh stopExecution()
+                stopTimerTicker()
+            } catch (ex: Exception) {
+                stopTimerTicker()
+                val nowErrMs = System.currentTimeMillis()
+                val totalErrMs = if (runStartedEpochMs > 0L) {
+                    maxOf(0L, nowErrMs - runStartedEpochMs)
+                } else {
+                    _uiState.value.totalElapsedMs
+                }
+                runStartedEpochMs = 0L
+
+                val errorMsg = mapExceptionToIndonesian(ex)
                 val errLog = TimelineLogEntry(
                     id = "log-${System.nanoTime()}",
                     timeLabel = GuidedBridgeIpc.formatCurrentTime(),
                     agentLabel = "sistem",
-                    message = translated,
+                    message = errorMsg,
                     isError = true
                 )
-                _uiState.update {
-                    it.copy(
+
+                _uiState.update { state ->
+                    val settledAgents = state.agents.map { ag ->
+                        if (ag.status == AgentStatus.BEKERJA) {
+                            ag.copy(
+                                status = AgentStatus.GAGAL,
+                                elapsedMs = ag.currentElapsedMs(nowErrMs),
+                                workStartEpochMs = 0L
+                            )
+                        } else {
+                            ag
+                        }
+                    }
+                    state.copy(
                         isRunning = false,
                         activeRunId = null,
                         headerStatusText = "Gagal",
                         headerBadgeKind = HeaderBadgeKind.ERROR,
-                        headerFeedback = translated,
+                        headerFeedback = errorMsg,
                         headerFeedbackIsError = true,
-                        logs = it.logs + errLog
+                        totalElapsedMs = totalErrMs,
+                        agents = settledAgents,
+                        logs = state.logs + errLog
                     )
                 }
-                return@launch
             }
-
-            eventOffsetLines = submitResult.baselineEventsCount
-            baselineResponseStamp = submitResult.baselineResponseStamp
-            val dispatchLog = TimelineLogEntry(
-                id = "log-${System.nanoTime()}",
-                timeLabel = GuidedBridgeIpc.formatCurrentTime(),
-                agentLabel = "sistem",
-                message = submitResult.message,
-                isError = false
-            )
-            _uiState.update { it.copy(logs = it.logs + dispatchLog) }
-            startTickerAndPolling(hasPermission)
         }
     }
 
-    fun stopExecution(hasPermission: Boolean) {
+    fun stopExecution(@Suppress("UNUSED_PARAMETER") hasPermission: Boolean = true) {
         val current = _uiState.value
         if (!current.isRunning) return
-        val runId = current.activeRunId.orEmpty()
 
-        stopActiveJobs()
+        executionJob?.cancel()
+        executionJob = null
+        stopTimerTicker()
+
         val nowMs = System.currentTimeMillis()
         val elapsed = if (runStartedEpochMs > 0L) maxOf(0L, nowMs - runStartedEpochMs) else current.totalElapsedMs
         runStartedEpochMs = 0L
@@ -357,14 +405,6 @@ class GuidedBridgeViewModel(
                 totalElapsedMs = elapsed,
                 agents = settledAgents,
                 logs = it.logs + stopLog
-            )
-        }
-
-        viewModelScope.launch(ioDispatcher) {
-            GuidedBridgeIpc.writeCancelFlagAtomic(
-                bridgeDirPath = bridgeDirPath,
-                runId = runId,
-                hasPermission = hasPermission
             )
         }
     }
@@ -412,9 +452,8 @@ class GuidedBridgeViewModel(
         }
     }
 
-    private fun startTickerAndPolling(hasPermission: Boolean) {
-        stopActiveJobs()
-
+    private fun startTimerTicker() {
+        stopTimerTicker()
         timerJob = viewModelScope.launch {
             while (isActive && _uiState.value.isRunning) {
                 val now = System.currentTimeMillis()
@@ -425,209 +464,107 @@ class GuidedBridgeViewModel(
                 delay(GuidedBridgeConstants.UI_TICK_INTERVAL_MS)
             }
         }
-
-        pollJob = viewModelScope.launch {
-            while (isActive && _uiState.value.isRunning) {
-                val snapshot = withContext(ioDispatcher) {
-                    GuidedBridgeIpc.readSnapshot(
-                        bridgeDirPath = bridgeDirPath,
-                        hasPermission = hasPermission,
-                        eventOffsetLines = eventOffsetLines
-                    )
-                }
-                applySnapshot(snapshot, hasPermission)
-                delay(GuidedBridgeConstants.ACTIVE_POLL_INTERVAL_MS)
-            }
-        }
     }
 
-    private fun applySnapshot(snapshot: BridgeSnapshot, hasPermission: Boolean) {
-        eventOffsetLines = snapshot.nextEventOffset
+    private fun stopTimerTicker() {
+        timerJob?.cancel()
+        timerJob = null
+    }
+
+    private fun applyOrchestratorEvent(event: OrchestratorEvent) {
         val nowMs = System.currentTimeMillis()
-        val current = _uiState.value
-
-        var nextAgents = current.agents
-        var nextLogs = current.logs
-        var nextChips = current.stepChips
-        var nextResult = current.resultText
-        var nextIsRunning = current.isRunning
-        var nextHeaderStatus = current.headerStatusText
-        var nextBadgeKind = current.headerBadgeKind
-        var nextFeedback = current.headerFeedback
-        var nextFeedbackErr = current.headerFeedbackIsError
-        var nextTotalMs = current.totalElapsedMs
-
-        for (evt in snapshot.newEvents) {
-            when (evt) {
-                is BridgeIpcEvent.Log -> {
-                    nextLogs = nextLogs + TimelineLogEntry(
-                        id = "log-${System.nanoTime()}-${nextLogs.size}",
-                        timeLabel = evt.timeLabel,
-                        agentLabel = evt.agent,
-                        message = evt.message,
-                        isError = evt.isError
-                    )
-                }
-                is BridgeIpcEvent.AgentStatusUpdate -> {
-                    nextAgents = nextAgents.map { ag ->
-                        if (ag.name.equals(evt.agentName, ignoreCase = true) ||
-                            ag.id.equals(evt.agentName, ignoreCase = true)
-                        ) {
-                            when (evt.status) {
+        when (event) {
+            is OrchestratorEvent.Log -> {
+                val entry = TimelineLogEntry(
+                    id = "log-${System.nanoTime()}",
+                    timeLabel = GuidedBridgeIpc.formatCurrentTime(),
+                    agentLabel = event.agentLabel,
+                    message = event.message,
+                    isError = event.isError
+                )
+                _uiState.update { it.copy(logs = it.logs + entry) }
+            }
+            is OrchestratorEvent.AgentStatusChanged -> {
+                _uiState.update { state ->
+                    val updated = state.agents.map { ag ->
+                        if (ag.id == event.agentId) {
+                            when (event.status) {
                                 AgentStatus.BEKERJA -> ag.copy(
                                     status = AgentStatus.BEKERJA,
                                     workStartEpochMs = nowMs
                                 )
-                                AgentStatus.SELESAI, AgentStatus.GAGAL, AgentStatus.SIAP -> ag.copy(
-                                    status = evt.status,
-                                    elapsedMs = if (evt.elapsedMs >= 0L) evt.elapsedMs else ag.currentElapsedMs(nowMs),
+                                else -> ag.copy(
+                                    status = event.status,
+                                    elapsedMs = event.elapsedMs ?: ag.currentElapsedMs(nowMs),
                                     workStartEpochMs = 0L
                                 )
-                                else -> ag.copy(status = evt.status, workStartEpochMs = 0L)
                             }
                         } else {
                             ag
                         }
                     }
+                    state.copy(agents = updated)
                 }
-                is BridgeIpcEvent.StepChip -> {
-                    nextChips = nextChips + StepOutputChip(
-                        stepIndex = evt.stepIndex,
-                        agentName = evt.agentName,
-                        task = evt.task,
-                        output = evt.output,
-                        durationMs = evt.durationMs
+            }
+            is OrchestratorEvent.StepCompleted -> {
+                _uiState.update { state ->
+                    state.copy(
+                        stepChips = state.stepChips + event.chip,
+                        resultText = event.chip.output
                     )
-                    if (evt.output.isNotBlank()) {
-                        nextResult = evt.output
-                    }
-                }
-                is BridgeIpcEvent.ResultFinal -> {
-                    if (evt.text.isNotBlank()) {
-                        nextResult = evt.text
-                    }
-                }
-                is BridgeIpcEvent.Done -> {
-                    if (nextIsRunning) {
-                        nextIsRunning = false
-                        nextHeaderStatus = "Selesai"
-                        nextBadgeKind = HeaderBadgeKind.DONE
-                        if (evt.totalMs > 0L) nextTotalMs = evt.totalMs
-                    }
-                }
-                is BridgeIpcEvent.Aborted -> {
-                    if (nextIsRunning) {
-                        nextIsRunning = false
-                        nextHeaderStatus = "Dihentikan"
-                        nextBadgeKind = HeaderBadgeKind.ABORTED
-                        nextFeedback = evt.message
-                        nextFeedbackErr = true
-                        if (evt.totalMs > 0L) nextTotalMs = evt.totalMs
-                        nextLogs = nextLogs + TimelineLogEntry(
-                            id = "log-${System.nanoTime()}-${nextLogs.size}",
-                            timeLabel = GuidedBridgeIpc.formatCurrentTime(),
-                            agentLabel = "sistem",
-                            message = evt.message,
-                            isError = true
-                        )
-                    }
-                }
-                is BridgeIpcEvent.Failed -> {
-                    if (nextIsRunning) {
-                        nextIsRunning = false
-                        nextHeaderStatus = "Gagal"
-                        nextBadgeKind = HeaderBadgeKind.ERROR
-                        nextFeedback = evt.message
-                        nextFeedbackErr = true
-                        if (evt.totalMs > 0L) nextTotalMs = evt.totalMs
-                        nextLogs = nextLogs + TimelineLogEntry(
-                            id = "log-${System.nanoTime()}-${nextLogs.size}",
-                            timeLabel = GuidedBridgeIpc.formatCurrentTime(),
-                            agentLabel = "sistem",
-                            message = evt.message,
-                            isError = true
-                        )
-                    }
                 }
             }
         }
+    }
 
+    private fun applyOptionalBridgeSnapshot(
+        snapshot: BridgeSnapshot,
+        hasPermission: Boolean,
+        isAutoRefresh: Boolean
+    ) {
+        eventOffsetLines = snapshot.nextEventOffset
         val responseUpdated = snapshot.responseText.isNotBlank() &&
             snapshot.responseStamp != baselineResponseStamp
 
-        if (nextIsRunning && responseUpdated &&
-            (snapshot.daemonStatus.status == "done" || snapshot.daemonStatus.status == "error")
-        ) {
+        if (responseUpdated) {
             baselineResponseStamp = snapshot.responseStamp
-            if (snapshot.responseIsError) {
-                nextIsRunning = false
-                nextHeaderStatus = "Gagal"
-                nextBadgeKind = HeaderBadgeKind.ERROR
-                nextFeedback = snapshot.responseText
-                nextFeedbackErr = true
-                nextLogs = nextLogs + TimelineLogEntry(
-                    id = "log-${System.nanoTime()}-${nextLogs.size}",
-                    timeLabel = GuidedBridgeIpc.formatCurrentTime(),
-                    agentLabel = "sistem",
-                    message = snapshot.responseText,
-                    isError = true
-                )
+        }
+
+        _uiState.update { state ->
+            val updatedResult = if (!isAutoRefresh && snapshot.available && snapshot.responseText.isNotBlank()) {
+                snapshot.responseText
+            } else if (responseUpdated && state.resultText.isBlank()) {
+                snapshot.responseText
             } else {
-                nextResult = snapshot.responseText
-                nextIsRunning = false
-                nextHeaderStatus = "Selesai"
-                nextBadgeKind = HeaderBadgeKind.DONE
+                state.resultText
             }
-        } else if (!nextIsRunning && snapshot.responseText.isNotBlank() && nextResult.isBlank() && responseUpdated) {
-            nextResult = snapshot.responseText
-        }
-
-        if (!nextIsRunning && current.isRunning) {
-            stopActiveJobs()
-            runStartedEpochMs = 0L
-            nextAgents = nextAgents.map { ag ->
-                if (ag.status == AgentStatus.BEKERJA) {
-                    ag.copy(
-                        status = AgentStatus.SIAP,
-                        elapsedMs = ag.currentElapsedMs(nowMs),
-                        workStartEpochMs = 0L
-                    )
-                } else {
-                    ag
-                }
-            }
-        }
-
-        _uiState.update {
-            it.copy(
+            state.copy(
                 hasStoragePermission = hasPermission,
                 isRefreshing = false,
-                isRunning = nextIsRunning,
-                activeRunId = if (nextIsRunning) it.activeRunId else null,
-                headerStatusText = nextHeaderStatus,
-                headerBadgeKind = nextBadgeKind,
-                headerFeedback = nextFeedback,
-                headerFeedbackIsError = nextFeedbackErr,
-                agents = nextAgents,
-                logs = nextLogs,
-                stepChips = nextChips,
-                resultText = nextResult,
-                resultSourceLabel = snapshot.responseSourceLabel,
-                totalElapsedMs = nextTotalMs,
+                resultText = updatedResult,
+                resultSourceLabel = if (updatedResult == snapshot.responseText && snapshot.responseText.isNotBlank()) {
+                    snapshot.responseSourceLabel
+                } else {
+                    state.resultSourceLabel
+                },
                 daemonStatus = snapshot.daemonStatus
             )
         }
     }
 
-    private fun stopActiveJobs() {
-        timerJob?.cancel()
-        timerJob = null
-        pollJob?.cancel()
-        pollJob = null
+    private fun mapExceptionToIndonesian(ex: Throwable): String {
+        return when (ex) {
+            is AiProviderException.NotGranted -> ex.message ?: "Izin belum diberikan untuk mengakses layanan AI."
+            is AiProviderException.RateLimited -> ex.message ?: "Terlalu banyak permintaan. Silakan coba beberapa saat lagi."
+            is AiProviderException.ServiceUnavailable -> ex.message ?: "Layanan AI belum tersedia."
+            is AiProviderException.Aborted -> "Dihentikan oleh pengguna"
+            else -> StudioDefaults.translateErrorToIndonesian(ex.localizedMessage ?: "Layanan AI belum tersedia.")
+        }
     }
 
     override fun onCleared() {
-        stopActiveJobs()
+        executionJob?.cancel()
+        stopTimerTicker()
         super.onCleared()
     }
 }

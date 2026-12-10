@@ -110,9 +110,10 @@ fun GuidedBridgeAllInOne(
 
     AgenticStudioScreen(
         state = state,
-        hasStoragePermission = hasStoragePermission,
-        onOpenPermissionSettings = onOpenPermissionSettings,
         onSwitchMode = { viewModel.switchMode(it) },
+        onOpenProviderDialog = { viewModel.openProviderDialog() },
+        onDismissProviderDialog = { viewModel.dismissProviderDialog() },
+        onSaveProviderConfig = { viewModel.updateProviderConfig(it) },
         onRefresh = { viewModel.refresh(hasStoragePermission, isAutoRefresh = false) },
         onToggleAgentActive = { viewModel.toggleAgentActive(it) },
         onNewAgentNameChange = { viewModel.updateNewAgentName(it) },
@@ -131,9 +132,10 @@ fun GuidedBridgeAllInOne(
 @Composable
 fun AgenticStudioScreen(
     state: AgenticStudioUiState,
-    hasStoragePermission: Boolean,
-    onOpenPermissionSettings: () -> Unit,
     onSwitchMode: (StudioMode) -> Unit,
+    onOpenProviderDialog: () -> Unit,
+    onDismissProviderDialog: () -> Unit,
+    onSaveProviderConfig: (AiProviderConfig) -> Unit,
     onRefresh: () -> Unit,
     onToggleAgentActive: (String) -> Unit,
     onNewAgentNameChange: (String) -> Unit,
@@ -172,6 +174,14 @@ fun AgenticStudioScreen(
     ) {
         val metrics = StudioLayoutMetrics.fromBounds(maxWidth, maxHeight)
 
+        if (state.showProviderDialog) {
+            StudioProviderDialog(
+                initialConfig = state.providerConfig,
+                onDismiss = onDismissProviderDialog,
+                onSave = onSaveProviderConfig
+            )
+        }
+
         Column(
             modifier = Modifier
                 .widthIn(max = 1440.dp)
@@ -181,21 +191,9 @@ fun AgenticStudioScreen(
         ) {
             StudioHeaderPanel(
                 state = state,
-                onSwitchMode = onSwitchMode
+                onSwitchMode = onSwitchMode,
+                onOpenProviderDialog = onOpenProviderDialog
             )
-
-            AnimatedVisibility(
-                visible = !hasStoragePermission,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    expandVertically(spring(stiffness = Spring.StiffnessMediumLow)),
-                exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow))
-            ) {
-                StudioPermissionBanner(
-                    bridgeDirPath = state.bridgeDirPath,
-                    onOpenSettings = onOpenPermissionSettings
-                )
-            }
 
             if (metrics.isWide && metrics.isFullHeightTwoPane) {
                 Row(
@@ -493,9 +491,10 @@ private fun PreviewTabA9PlusLandscape() {
                 ),
                 resultText = "Ringkasan hasil siap ditampilkan pada layar tablet WUXGA 11,0 inci."
             ),
-            hasStoragePermission = true,
-            onOpenPermissionSettings = {},
             onSwitchMode = {},
+            onOpenProviderDialog = {},
+            onDismissProviderDialog = {},
+            onSaveProviderConfig = {},
             onRefresh = {},
             onToggleAgentActive = {},
             onNewAgentNameChange = {},
@@ -523,9 +522,10 @@ private fun PreviewTabA9PlusPortrait() {
     AazGuidedBridgeTheme {
         AgenticStudioScreen(
             state = AgenticStudioUiState(hasStoragePermission = true),
-            hasStoragePermission = true,
-            onOpenPermissionSettings = {},
             onSwitchMode = {},
+            onOpenProviderDialog = {},
+            onDismissProviderDialog = {},
+            onSaveProviderConfig = {},
             onRefresh = {},
             onToggleAgentActive = {},
             onNewAgentNameChange = {},

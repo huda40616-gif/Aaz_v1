@@ -54,6 +54,9 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -69,10 +72,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
 import org.agenticai.zero.ui.theme.StudioBlueBright
 import org.agenticai.zero.ui.theme.StudioBlueGlow
@@ -91,7 +96,8 @@ import org.agenticai.zero.ui.theme.StudioTextSecondary
 @Composable
 fun StudioHeaderPanel(
     state: AgenticStudioUiState,
-    onSwitchMode: (StudioMode) -> Unit
+    onSwitchMode: (StudioMode) -> Unit,
+    onOpenProviderDialog: () -> Unit = {}
 ) {
     val statusTextColor = when (state.headerBadgeKind) {
         HeaderBadgeKind.RUNNING -> StudioTextPrimary
@@ -160,31 +166,57 @@ fun StudioHeaderPanel(
             }
 
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(StudioPanelElevated)
-                    .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                StudioMode.entries.forEach { targetMode ->
-                    val selected = state.mode == targetMode
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (selected) StudioBlueMain else Color.Transparent)
-                            .clickable { onSwitchMode(targetMode) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                            .testTag("mode_${targetMode.wireValue}_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = targetMode.label,
-                            color = if (selected) StudioTextPrimary else StudioTextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        )
+                OutlinedButton(
+                    onClick = onOpenProviderDialog,
+                    enabled = !state.isRunning,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("open_provider_dialog_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, StudioPanelBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = StudioBlueBright,
+                        disabledContentColor = StudioTextSecondary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_provider_settings),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(StudioPanelElevated)
+                        .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StudioMode.entries.forEach { targetMode ->
+                        val selected = state.mode == targetMode
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (selected) StudioBlueMain else Color.Transparent)
+                                .clickable { onSwitchMode(targetMode) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .testTag("mode_${targetMode.wireValue}_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = targetMode.label,
+                                color = if (selected) StudioTextPrimary else StudioTextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -839,6 +871,25 @@ fun StudioResultPanel(
             }
         }
 
+        if (state.isUsingPlaceholderProvider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioBlueMain.copy(alpha = 0.08f))
+                    .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.provider_notice_firebase),
+                    color = StudioBlueBright,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    modifier = Modifier.testTag("provider_firebase_notice")
+                )
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -873,6 +924,179 @@ fun StudioResultPanel(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Normal
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioProviderDialog(
+    initialConfig: AiProviderConfig,
+    onDismiss: () -> Unit,
+    onSave: (AiProviderConfig) -> Unit
+) {
+    var selectedKind by remember(initialConfig) { mutableStateOf(initialConfig.kind) }
+    var endpointInput by remember(initialConfig) { mutableStateOf(initialConfig.endpoint) }
+    var modelInput by remember(initialConfig) { mutableStateOf(initialConfig.model) }
+    var apiKeyInput by remember(initialConfig) { mutableStateOf(initialConfig.apiKey) }
+    var headersInput by remember(initialConfig) { mutableStateOf(initialConfig.customHeadersRaw) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(StudioPanelBg)
+                .border(1.dp, StudioPanelBorderStrong, RoundedCornerShape(16.dp))
+                .padding(16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.provider_dialog_title),
+                color = StudioTextPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AiProviderKind.entries.forEach { kind ->
+                    val active = selectedKind == kind
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) StudioBlueMain else StudioPanelElevated)
+                            .border(1.dp, if (active) StudioBlueBright else StudioPanelBorder, RoundedCornerShape(10.dp))
+                            .clickable { selectedKind = kind }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("provider_kind_${kind.name}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = kind.label,
+                            color = if (active) StudioTextPrimary else StudioTextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            if (selectedKind == AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER) {
+                Text(
+                    text = "Penyiapan Firebase belum aktif. Penyedia ini mengembalikan respons contoh berlabel agar alur Zero agent dan Multi agent tetap dapat diuji, atau pilih Endpoint AI Langsung (HTTP) untuk memanggil layanan AI langsung.",
+                    color = StudioTextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp
+                )
+            } else {
+                StudioCompactField(
+                    value = endpointInput,
+                    onValueChange = { endpointInput = it },
+                    placeholder = "Endpoint (contoh: http://127.0.0.1:3001/v1/chat/completions)",
+                    enabled = true,
+                    tag = "provider_endpoint_input"
+                )
+                StudioCompactField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    placeholder = "Nama model (contoh: gpt-4o-mini)",
+                    enabled = true,
+                    tag = "provider_model_input"
+                )
+                BasicTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    textStyle = TextStyle(color = StudioTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Normal),
+                    cursorBrush = SolidColor(StudioBlueBright),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioPanelBg)
+                        .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                        .testTag("provider_apikey_input"),
+                    decorationBox = { inner ->
+                        if (apiKeyInput.isEmpty()) {
+                            Text(
+                                text = "Kunci API / Bearer token (opsional, hanya di memori)",
+                                color = StudioTextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        inner()
+                    }
+                )
+                BasicTextField(
+                    value = headersInput,
+                    onValueChange = { headersInput = it },
+                    textStyle = TextStyle(color = StudioTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Normal),
+                    cursorBrush = SolidColor(StudioBlueBright),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 54.dp, max = 96.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioPanelBg)
+                        .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                        .testTag("provider_headers_input"),
+                    decorationBox = { inner ->
+                        if (headersInput.isEmpty()) {
+                            Text(
+                                text = "Header tambahan (baris per header, mis. X-Org: nilai)",
+                                color = StudioTextSecondary,
+                                fontSize = 13.sp
+                            )
+                        }
+                        inner()
+                    }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, StudioPanelBorder),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioTextSecondary)
+                ) {
+                    Text(text = "Batal", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+                Button(
+                    onClick = {
+                        onSave(
+                            initialConfig.copy(
+                                kind = selectedKind,
+                                endpoint = endpointInput.trim(),
+                                model = modelInput.trim(),
+                                apiKey = apiKeyInput,
+                                customHeadersRaw = headersInput
+                            )
+                        )
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("save_provider_config_button"),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = StudioBlueMain,
+                        contentColor = StudioTextPrimary
+                    )
+                ) {
+                    Text(text = "Simpan", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

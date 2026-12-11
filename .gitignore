@@ -1,0 +1,75 @@
+<<<<<<< HEAD
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+.env
+debug.keystore
+.android-preview/
+=======
+# Credentials and secrets
+.env
+.env.*
+*secret*
+*credential*
+*token*
+*api-key*
+*apikey*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+
+# OpenCode configuration may contain API keys
+opencode.json*
+
+# Model files
+*.gguf
+*.safetensors
+*.onnx
+*.pt
+*.pth
+
+# Dependencies and caches
+node_modules/
+.venv/
+venv/
+__pycache__/
+.pytest_cache/
+.cache/
+
+# Build artifacts
+dist/
+build/
+*.apk
+*.aab
+**/.gradle/
+android-app/local.properties
+
+# Runtime data
+logs/
+data/
+workspace/
+backups/
+router/routing_decisions.jsonl
+outputs/f11-local-inference-raw.json
+outputs/f11-test-run.log
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+>>>>>>> a431c6c (Add AAZ Android read-only dashboard and IPC)

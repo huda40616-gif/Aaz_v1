@@ -88,7 +88,7 @@ class GuidedBridgeUnitTest {
         val config = AiProviderConfig(
             kind = AiProviderKind.OPENAI_COMPATIBLE_HTTP,
             endpoint = "http://127.0.0.1:3001/v1",
-            model = "gpt-4o-mini"
+            model = AiProviderConfig.LEGACY_FREE_MODEL
         )
 
         val zeroEvents = mutableListOf<OrchestratorEvent>()
@@ -112,7 +112,6 @@ class GuidedBridgeUnitTest {
         )
         assertEquals("Ringkasan final siap", multiResult.finalText)
         assertEquals(3, capturedRequests.size)
-        // Penulis step must receive Peneliti's previous output
         assertTrue(capturedRequests[2].userPrompt.contains("Temuan riset utama"))
         val chips = multiEvents.filterIsInstance<OrchestratorEvent.StepCompleted>().map { it.chip }
         assertEquals(2, chips.size)
@@ -166,7 +165,8 @@ class GuidedBridgeUnitTest {
                 aiProvider = controlledProvider
             )
 
-            // Custom agent add & builtin deletion guard
+            assertEquals(6, viewModel.uiState.value.departments.size)
+
             viewModel.updateNewAgentName("Auditor")
             viewModel.updateNewAgentRole("Memverifikasi kepatuhan standar.")
             viewModel.addCustomAgent()
@@ -180,7 +180,6 @@ class GuidedBridgeUnitTest {
             viewModel.deleteCustomAgent(customId)
             assertEquals(4, viewModel.uiState.value.agents.size)
 
-            // Direct execution works WITHOUT storage permission and WITHOUT writing inbox_prompt.txt
             viewModel.updateGoalInput("Susun panduan ringkas")
             viewModel.runGoal(hasPermission = false)
             runCurrent()
@@ -190,12 +189,10 @@ class GuidedBridgeUnitTest {
             assertTrue(viewModel.uiState.value.isRunning)
             assertFalse(File(tempDir, "inbox_prompt.txt").exists())
 
-            // Mode switch rejected while running
             viewModel.switchMode(StudioMode.ZERO)
             assertEquals(StudioMode.MULTI, viewModel.uiState.value.mode)
             assertTrue(viewModel.uiState.value.headerFeedback?.contains("Tidak dapat mengganti mode") == true)
 
-            // Stop execution cancels directly without waiting on bridge
             viewModel.stopExecution(hasPermission = false)
             advanceUntilIdle()
 
@@ -204,7 +201,6 @@ class GuidedBridgeUnitTest {
             assertEquals(HeaderBadgeKind.ABORTED, viewModel.uiState.value.headerBadgeKind)
             assertEquals("Dihentikan oleh pengguna", viewModel.uiState.value.headerFeedback)
 
-            // Clear resets goalInput, logs, chips, result, and fallback notice
             viewModel.clearAll()
             assertEquals("", viewModel.uiState.value.goalInput)
             assertTrue(viewModel.uiState.value.logs.isEmpty())
@@ -255,6 +251,7 @@ class GuidedBridgeUnitTest {
             viewModel.updateProviderConfig(
                 defaultConfig.copy(
                     endpoint = endpointUrl,
+                    enableOfflineLlamaFallback = false,
                     apiKey = "test-bearer-token"
                 )
             )
@@ -262,7 +259,6 @@ class GuidedBridgeUnitTest {
             viewModel.runGoal()
             advanceUntilIdle()
 
-            // Case 1: HTTP 200 with non-empty content -> real response, NO placeholder label
             val stateOk = viewModel.uiState.value
             assertFalse(stateOk.isRunning)
             assertEquals("Jawaban asli dari server lokal", stateOk.resultText)
@@ -271,18 +267,16 @@ class GuidedBridgeUnitTest {
             assertFalse(stateOk.logs.any { it.message.contains("Respons Contoh", ignoreCase = true) })
             assertEquals("Bearer test-bearer-token", receivedAuthHeaders.single())
             val reqJson = org.json.JSONObject(receivedBodies.single())
-            assertEquals("nvidia/nemotron-3.5-lightning:free", reqJson.getString("model"))
+            assertEquals(AiProviderConfig.DEFAULT_MODEL, reqJson.getString("model"))
             val msgObj = reqJson.getJSONArray("messages").getJSONObject(0)
             assertEquals("user", msgObj.getString("role"))
             assertEquals("Tes inferensi langsung", msgObj.getString("content"))
 
-            // Clear must empty goalInput too
             viewModel.clearAll()
             assertEquals("", viewModel.uiState.value.goalInput)
             assertEquals("", viewModel.uiState.value.resultText)
             assertTrue(viewModel.uiState.value.logs.isEmpty())
 
-            // Case 2: Non-200 HTTP -> labeled sample response with exact failure reason in Hasil & Log kerja
             nextStatus = 502
             nextResponseJson = """{"error":{"message":"Upstream sibuk"}}"""
             viewModel.updateGoalInput("Uji fallback error HTTP")
@@ -296,6 +290,141 @@ class GuidedBridgeUnitTest {
             assertTrue(stateErr.logs.any { it.isError && it.message.contains("502") })
         } finally {
             server.stop(0)
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `smart router switches to offline llama_cpp when primary fails`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val primaryServer = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0),
+            0
+        )
+        primaryServer.createContext("/v1/chat/completions") { exchange ->
+            val err = """{"error":{"message":"primary down"}}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(503, err.size.toLong())
+            exchange.responseBody.use { it.write(err) }
+        }
+        val llamaServer = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0),
+            0
+        )
+        llamaServer.createContext("/v1/chat/completions") { exchange ->
+            val ok = """{"choices":[{"message":{"content":"Jawaban dari llama.cpp lokal"}}]}""".toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(200, ok.size.toLong())
+            exchange.responseBody.use { it.write(ok) }
+        }
+        primaryServer.start()
+        llamaServer.start()
+
+        try {
+            val registry = SwappableAiProviderRegistry(
+                httpProvider = OpenAiCompatibleHttpProvider(dispatcher)
+            )
+            val output = registry.generateWithMetadata(
+                AiCompletionRequest(
+                    systemPrompt = "",
+                    userPrompt = "Halo offline",
+                    config = AiProviderConfig(
+                        kind = AiProviderKind.DIRECT_HTTP_WITH_FALLBACK,
+                        endpoint = "http://127.0.0.1:${primaryServer.address.port}/v1/chat/completions",
+                        llamaFallbackEndpoint = "http://127.0.0.1:${llamaServer.address.port}/v1/chat/completions",
+                        enableOfflineLlamaFallback = true,
+                        apiKey = ""
+                    )
+                )
+            )
+            assertEquals("Jawaban dari llama.cpp lokal", output.text)
+            assertTrue(output.usedOfflineLlama)
+            assertFalse(output.usedFallback)
+        } finally {
+            primaryServer.stop(0)
+            llamaServer.stop(0)
+        }
+    }
+
+    @Test
+    fun `secret redactor and endpoint security validator enforce zero trust policy`() {
+        val fakeBearer = "freellmapi-" + "0123456789abcdef0123"
+        val leaked = "Authorization: Bearer $fakeBearer api_key=rahasia1234"
+        val masked = SecretRedactor.redact(leaked)
+        assertFalse(masked.contains(fakeBearer))
+        assertFalse(masked.contains("rahasia1234"))
+        assertTrue(masked.contains("[REDACTED]"))
+
+        assertTrue(EndpointSecurityValidator.isAllowedEndpointUrl("http://127.0.0.1:3001/v1/chat/completions"))
+        assertTrue(EndpointSecurityValidator.isAllowedEndpointUrl("http://localhost:8080/v1/chat/completions"))
+        assertTrue(EndpointSecurityValidator.isAllowedEndpointUrl("https://api.example.com/v1/chat/completions"))
+        assertFalse(EndpointSecurityValidator.isAllowedEndpointUrl("http://192.168.1.50:3001/v1"))
+        assertFalse(EndpointSecurityValidator.isAllowedEndpointUrl("http://example.com/v1"))
+    }
+
+    @Test
+    fun `delete approval gate requires explicit owner approval and blocks unapproved execute`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val viewModel = GuidedBridgeViewModel(ioDispatcher = dispatcher)
+            viewModel.updateDeletePathInput("workspace/test_berkas.txt")
+            viewModel.updateDeleteReasonInput("Uji gerbang hapus")
+            viewModel.proposeDeleteRequest()
+            advanceUntilIdle()
+
+            val pending = viewModel.uiState.value.deleteApprovals.single()
+            assertEquals(DeleteApprovalStatus.PENDING_OWNER_APPROVAL, pending.status)
+            assertEquals(1, viewModel.uiState.value.pendingDeleteCount)
+
+            // Eksekusi sebelum disetujui harus ditolak
+            viewModel.executeDeleteRequest(pending.requestId)
+            advanceUntilIdle()
+            assertTrue(viewModel.uiState.value.headerFeedback?.contains("APPROVED") == true)
+
+            // Owner menyetujui -> status menjadi APPROVED
+            viewModel.decideDeleteRequest(pending.requestId, approve = true)
+            advanceUntilIdle()
+            assertEquals(
+                DeleteApprovalStatus.APPROVED,
+                viewModel.uiState.value.deleteApprovals.single().status
+            )
+
+            // Antrean kedua ditolak -> status menjadi REJECTED
+            viewModel.updateDeletePathInput("workspace/jangan_hapus.txt")
+            viewModel.proposeDeleteRequest()
+            advanceUntilIdle()
+            val second = viewModel.uiState.value.deleteApprovals.first {
+                it.targetPath == "workspace/jangan_hapus.txt"
+            }
+            viewModel.decideDeleteRequest(second.requestId, approve = false)
+            advanceUntilIdle()
+            assertEquals(
+                DeleteApprovalStatus.REJECTED,
+                viewModel.uiState.value.deleteApprovals.first { it.requestId == second.requestId }.status
+            )
+
+            // Uji integrasi ViewModel dengan ApprovalRepository SQLite lintas instance
+            val appCtx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            val dbName = "vm_sqlite_gate_${System.nanoTime()}.sqlite3"
+            val repo1 = ApprovalRepository(appCtx, activeKeyProvider = { "vm-rahasia-4455" }, dbName = dbName)
+            val vm1 = GuidedBridgeViewModel(ioDispatcher = dispatcher, initialApprovalRepository = repo1)
+            advanceUntilIdle()
+            vm1.updateDeletePathInput("workspace/persisted_vm.txt")
+            vm1.updateDeleteReasonInput("Uji persistensi ViewModel dengan vm-rahasia-4455")
+            vm1.proposeDeleteRequest()
+            advanceUntilIdle()
+            val persistedId = vm1.uiState.value.deleteApprovals.single().requestId
+            repo1.close()
+
+            val repo2 = ApprovalRepository(appCtx, activeKeyProvider = { "vm-rahasia-4455" }, dbName = dbName)
+            val vm2 = GuidedBridgeViewModel(ioDispatcher = dispatcher, initialApprovalRepository = repo2)
+            advanceUntilIdle()
+            assertEquals(1, vm2.uiState.value.deleteApprovals.size)
+            assertEquals(persistedId, vm2.uiState.value.deleteApprovals.single().requestId)
+            assertTrue(vm2.uiState.value.auditLogs.any { it.details.contains("[REDACTED]") })
+            assertTrue(vm2.uiState.value.auditLogs.none { it.details.contains("vm-rahasia-4455") })
+            repo2.close()
+            appCtx.deleteDatabase(dbName)
+        } finally {
             Dispatchers.resetMain()
         }
     }

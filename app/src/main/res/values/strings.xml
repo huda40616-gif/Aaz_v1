@@ -7,10 +7,18 @@
     <string name="status_error">Gagal</string>
     <string name="mode_zero">Zero agent</string>
     <string name="mode_multi">Multi agent</string>
+    <string name="tab_studio">Studio</string>
+    <string name="tab_departments">6 Departemen</string>
+    <string name="tab_services">Layanan &amp; Heal</string>
+    <string name="tab_delete_gate">Gerbang Hapus</string>
     <string name="section_agents">Daftar agen</string>
     <string name="section_logs">Log kerja</string>
     <string name="section_result">Hasil</string>
     <string name="section_goal">Tujuan</string>
+    <string name="section_departments">6 Departemen Mandiri AAZ v2</string>
+    <string name="section_services">Kesehatan Layanan &amp; Pemulihan Otomatis</string>
+    <string name="section_delete_gate">Gerbang Persetujuan Penghapusan (Wajib Izin Owner)</string>
+    <string name="section_redacted_audit">Audit Keamanan (Kredensial Tersamar [REDACTED])</string>
     <string name="action_add_agent">Tambah agen</string>
     <string name="action_delete_agent">Hapus agen</string>
     <string name="action_copy_result">Salin hasil</string>
@@ -21,7 +29,11 @@
     <string name="action_refresh">Segarkan</string>
     <string name="action_open_permission">Buka pengaturan izin</string>
     <string name="action_provider_settings">Penyedia AI</string>
-    <string name="provider_dialog_title">Pengaturan penyedia AI (sesi memori)</string>
+    <string name="action_approve">Setujui</string>
+    <string name="action_reject">Tolak</string>
+    <string name="action_execute_delete">Eksekusi Hapus</string>
+    <string name="action_probe_heal">Periksa &amp; Pulihkan</string>
+    <string name="provider_dialog_title">Pengaturan penyedia AI (kredensial terenkripsi)</string>
     <string name="provider_notice_firebase">Menampilkan respons contoh karena endpoint AI langsung belum dapat dihubungi.</string>
     <string name="hint_goal">Tulis tujuan yang ingin dijalankan (Enter mengirim, Shift+Enter baris baru)...</string>
 </resources>

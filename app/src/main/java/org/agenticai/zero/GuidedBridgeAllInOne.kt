@@ -1,14 +1,13 @@
 package org.agenticai.zero
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,6 +55,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -96,13 +96,24 @@ fun GuidedBridgeAllInOne(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+
+    BackHandler(enabled = state.activeTab != StudioTab.STUDIO) {
+        viewModel.selectTab(StudioTab.STUDIO)
+    }
 
     LaunchedEffect(hasStoragePermission, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.probeAndAutoHealNow(context = context, forceAutoHeal = false)
+            var tick = 0
             while (isActive) {
                 delay(GuidedBridgeConstants.IDLE_POLL_INTERVAL_MS)
+                tick++
                 if (!viewModel.uiState.value.isRunning) {
                     viewModel.refresh(hasStoragePermission, isAutoRefresh = true)
+                }
+                if (tick % 4 == 0) {
+                    viewModel.probeAndAutoHealNow(context = context, forceAutoHeal = false)
                 }
             }
         }
@@ -110,11 +121,13 @@ fun GuidedBridgeAllInOne(
 
     AgenticStudioScreen(
         state = state,
+        onSelectTab = { viewModel.selectTab(it) },
         onSwitchMode = { viewModel.switchMode(it) },
         onOpenProviderDialog = { viewModel.openProviderDialog() },
         onDismissProviderDialog = { viewModel.dismissProviderDialog() },
         onSaveProviderConfig = { viewModel.updateProviderConfig(it) },
         onRefresh = { viewModel.refresh(hasStoragePermission, isAutoRefresh = false) },
+        onProbeAndHeal = { viewModel.probeAndAutoHealNow(context = context, forceAutoHeal = true) },
         onToggleAgentActive = { viewModel.toggleAgentActive(it) },
         onNewAgentNameChange = { viewModel.updateNewAgentName(it) },
         onNewAgentRoleChange = { viewModel.updateNewAgentRole(it) },
@@ -125,6 +138,12 @@ fun GuidedBridgeAllInOne(
         onRun = { viewModel.runGoal(hasStoragePermission) },
         onStop = { viewModel.stopExecution(hasStoragePermission) },
         onClear = { viewModel.clearAll() },
+        onDeletePathChange = { viewModel.updateDeletePathInput(it) },
+        onDeleteReasonChange = { viewModel.updateDeleteReasonInput(it) },
+        onProposeDelete = { viewModel.proposeDeleteRequest() },
+        onApproveDelete = { viewModel.decideDeleteRequest(it, approve = true) },
+        onRejectDelete = { viewModel.decideDeleteRequest(it, approve = false) },
+        onExecuteApprovedDelete = { viewModel.executeDeleteRequest(it) },
         modifier = modifier
     )
 }
@@ -132,11 +151,13 @@ fun GuidedBridgeAllInOne(
 @Composable
 fun AgenticStudioScreen(
     state: AgenticStudioUiState,
+    onSelectTab: (StudioTab) -> Unit = {},
     onSwitchMode: (StudioMode) -> Unit,
     onOpenProviderDialog: () -> Unit,
     onDismissProviderDialog: () -> Unit,
     onSaveProviderConfig: (AiProviderConfig) -> Unit,
     onRefresh: () -> Unit,
+    onProbeAndHeal: () -> Unit = {},
     onToggleAgentActive: (String) -> Unit,
     onNewAgentNameChange: (String) -> Unit,
     onNewAgentRoleChange: (String) -> Unit,
@@ -147,6 +168,12 @@ fun AgenticStudioScreen(
     onRun: () -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
+    onDeletePathChange: (String) -> Unit = {},
+    onDeleteReasonChange: (String) -> Unit = {},
+    onProposeDelete: () -> Unit = {},
+    onApproveDelete: (String) -> Unit = {},
+    onRejectDelete: (String) -> Unit = {},
+    onExecuteApprovedDelete: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
@@ -192,124 +219,156 @@ fun AgenticStudioScreen(
             StudioHeaderPanel(
                 state = state,
                 onSwitchMode = onSwitchMode,
-                onOpenProviderDialog = onOpenProviderDialog
+                onOpenProviderDialog = onOpenProviderDialog,
+                onSelectTab = onSelectTab,
+                onProbeAndHeal = onProbeAndHeal
             )
 
-            if (metrics.isWide && metrics.isFullHeightTwoPane) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    StudioAgentsPanel(
-                        state = state,
-                        maxPanelHeight = Dp.Unspecified,
-                        onToggleActive = onToggleAgentActive,
-                        onNewAgentNameChange = onNewAgentNameChange,
-                        onNewAgentRoleChange = onNewAgentRoleChange,
-                        onAddAgent = onAddAgent,
-                        onDeleteAgent = onDeleteAgent,
-                        modifier = Modifier
-                            .width(metrics.agentsColumnWidth)
-                            .fillMaxHeight()
+            when (state.activeTab) {
+                StudioTab.DEPARTMENTS -> {
+                    DepartmentsOverviewPanel(
+                        departments = state.departments,
+                        isWide = metrics.isWide,
+                        modifier = Modifier.weight(1f)
                     )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        verticalArrangement = Arrangement.spacedBy(metrics.horizontalGap)
-                    ) {
-                        StudioLogsPanel(
-                            state = state,
-                            maxScrollHeight = Dp.Unspecified,
-                            onRefresh = onRefresh,
-                            modifier = Modifier.weight(0.46f)
-                        )
-                        StudioResultPanel(
-                            state = state,
-                            maxScrollHeight = Dp.Unspecified,
-                            onCopyResult = onCopyResult,
-                            modifier = Modifier.weight(0.54f)
-                        )
-                    }
                 }
-            } else if (metrics.isWide) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    StudioAgentsPanel(
+                StudioTab.SERVICES_HEAL -> {
+                    ServicesAndAutoHealPanel(
                         state = state,
-                        maxPanelHeight = metrics.agentsMaxHeight,
-                        onToggleActive = onToggleAgentActive,
-                        onNewAgentNameChange = onNewAgentNameChange,
-                        onNewAgentRoleChange = onNewAgentRoleChange,
-                        onAddAgent = onAddAgent,
-                        onDeleteAgent = onDeleteAgent,
-                        modifier = Modifier.width(metrics.agentsColumnWidth)
+                        onProbeAndHeal = onProbeAndHeal,
+                        modifier = Modifier.weight(1f)
                     )
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(metrics.horizontalGap)
-                    ) {
-                        StudioLogsPanel(
-                            state = state,
-                            maxScrollHeight = metrics.paneScrollHeight,
-                            onRefresh = onRefresh
-                        )
-                        StudioResultPanel(
-                            state = state,
-                            maxScrollHeight = metrics.paneScrollHeight,
-                            onCopyResult = onCopyResult
-                        )
-                    }
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    StudioAgentsPanel(
+                StudioTab.DELETE_GATE -> {
+                    DeleteApprovalGatePanel(
                         state = state,
-                        maxPanelHeight = metrics.agentsMaxHeight,
-                        onToggleActive = onToggleAgentActive,
-                        onNewAgentNameChange = onNewAgentNameChange,
-                        onNewAgentRoleChange = onNewAgentRoleChange,
-                        onAddAgent = onAddAgent,
-                        onDeleteAgent = onDeleteAgent,
-                        modifier = Modifier.fillMaxWidth()
+                        onPathChange = onDeletePathChange,
+                        onReasonChange = onDeleteReasonChange,
+                        onProposeDelete = onProposeDelete,
+                        onApprove = onApproveDelete,
+                        onReject = onRejectDelete,
+                        onExecuteApproved = onExecuteApprovedDelete,
+                        modifier = Modifier.weight(1f)
                     )
-                    StudioLogsPanel(
-                        state = state,
-                        maxScrollHeight = metrics.paneScrollHeight,
-                        onRefresh = onRefresh
-                    )
-                    StudioResultPanel(
-                        state = state,
-                        maxScrollHeight = metrics.paneScrollHeight,
-                        onCopyResult = onCopyResult
+                }
+                StudioTab.STUDIO -> {
+                    if (metrics.isWide && metrics.isFullHeightTwoPane) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            StudioAgentsPanel(
+                                state = state,
+                                maxPanelHeight = Dp.Unspecified,
+                                onToggleActive = onToggleAgentActive,
+                                onNewAgentNameChange = onNewAgentNameChange,
+                                onNewAgentRoleChange = onNewAgentRoleChange,
+                                onAddAgent = onAddAgent,
+                                onDeleteAgent = onDeleteAgent,
+                                modifier = Modifier
+                                    .width(metrics.agentsColumnWidth)
+                                    .fillMaxHeight()
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(metrics.horizontalGap)
+                            ) {
+                                StudioLogsPanel(
+                                    state = state,
+                                    maxScrollHeight = Dp.Unspecified,
+                                    onRefresh = onRefresh,
+                                    modifier = Modifier.weight(0.46f)
+                                )
+                                StudioResultPanel(
+                                    state = state,
+                                    maxScrollHeight = Dp.Unspecified,
+                                    onCopyResult = onCopyResult,
+                                    modifier = Modifier.weight(0.54f)
+                                )
+                            }
+                        }
+                    } else if (metrics.isWide) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(metrics.horizontalGap),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            StudioAgentsPanel(
+                                state = state,
+                                maxPanelHeight = metrics.agentsMaxHeight,
+                                onToggleActive = onToggleAgentActive,
+                                onNewAgentNameChange = onNewAgentNameChange,
+                                onNewAgentRoleChange = onNewAgentRoleChange,
+                                onAddAgent = onAddAgent,
+                                onDeleteAgent = onDeleteAgent,
+                                modifier = Modifier.width(metrics.agentsColumnWidth)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(metrics.horizontalGap)
+                            ) {
+                                StudioLogsPanel(
+                                    state = state,
+                                    maxScrollHeight = metrics.paneScrollHeight,
+                                    onRefresh = onRefresh
+                                )
+                                StudioResultPanel(
+                                    state = state,
+                                    maxScrollHeight = metrics.paneScrollHeight,
+                                    onCopyResult = onCopyResult
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            StudioAgentsPanel(
+                                state = state,
+                                maxPanelHeight = metrics.agentsMaxHeight,
+                                onToggleActive = onToggleAgentActive,
+                                onNewAgentNameChange = onNewAgentNameChange,
+                                onNewAgentRoleChange = onNewAgentRoleChange,
+                                onAddAgent = onAddAgent,
+                                onDeleteAgent = onDeleteAgent,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            StudioLogsPanel(
+                                state = state,
+                                maxScrollHeight = metrics.paneScrollHeight,
+                                onRefresh = onRefresh
+                            )
+                            StudioResultPanel(
+                                state = state,
+                                maxScrollHeight = metrics.paneScrollHeight,
+                                onCopyResult = onCopyResult
+                            )
+                        }
+                    }
+
+                    StudioGoalBar(
+                        goalInput = state.goalInput,
+                        isRunning = state.isRunning,
+                        onGoalChange = onGoalChange,
+                        onRun = onRun,
+                        onStop = onStop,
+                        onClear = onClear
                     )
                 }
             }
-
-            StudioGoalBar(
-                goalInput = state.goalInput,
-                isRunning = state.isRunning,
-                onGoalChange = onGoalChange,
-                onRun = onRun,
-                onStop = onStop,
-                onClear = onClear
-            )
         }
     }
 }

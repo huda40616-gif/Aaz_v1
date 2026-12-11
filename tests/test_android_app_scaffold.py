@@ -27,13 +27,22 @@ class AndroidAppScaffoldTest(unittest.TestCase):
             "gradle/wrapper/gradle-wrapper.properties",
             "app/build.gradle.kts",
             "app/src/main/AndroidManifest.xml",
+            "app/src/main/res/xml/network_security_config.xml",
             "app/src/main/res/values/strings.xml",
+            "app/src/main/cpp/CMakeLists.txt",
+            "app/src/main/cpp/aaz_fast_hash.cpp",
             "app/src/main/java/org/agenticai/zero/MainActivity.kt",
             "app/src/main/java/org/agenticai/zero/GuidedBridgeAllInOne.kt",
             "app/src/main/java/org/agenticai/zero/AgenticStudioComponents.kt",
+            "app/src/main/java/org/agenticai/zero/AgenticV2Panels.kt",
             "app/src/main/java/org/agenticai/zero/GuidedBridgeViewModel.kt",
             "app/src/main/java/org/agenticai/zero/AgenticOrchestrator.kt",
             "app/src/main/java/org/agenticai/zero/AiProvider.kt",
+            "app/src/main/java/org/agenticai/zero/AazControlClient.kt",
+            "app/src/main/java/org/agenticai/zero/AazWatchdogService.kt",
+            "app/src/main/java/org/agenticai/zero/ApprovalRepository.kt",
+            "app/src/main/java/org/agenticai/zero/HealthMonitor.kt",
+            "app/src/main/java/org/agenticai/zero/SecretSecurity.kt",
             "app/src/main/java/org/agenticai/zero/GuidedBridgeIpc.kt",
             "app/src/main/java/org/agenticai/zero/StudioModels.kt",
             "app/src/main/java/org/agenticai/zero/DisplaySpecConfig.kt",
@@ -56,13 +65,26 @@ class AndroidAppScaffoldTest(unittest.TestCase):
 
         manifest = (ANDROID_ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn("android.permission.INTERNET", manifest)
-        self.assertIn('android:usesCleartextTraffic="true"', manifest)
+        self.assertIn("com.termux.permission.RUN_COMMAND", manifest)
+        self.assertIn('android:usesCleartextTraffic="false"', manifest)
+        self.assertIn('android:networkSecurityConfig="@xml/network_security_config"', manifest)
+        self.assertIn("AazWatchdogService", manifest)
+
+        net_cfg = (ANDROID_ROOT / "app/src/main/res/xml/network_security_config.xml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('cleartextTrafficPermitted="false"', net_cfg)
+        self.assertIn('cleartextTrafficPermitted="true"', net_cfg)
+        self.assertIn("127.0.0.1", net_cfg)
+        self.assertIn("localhost", net_cfg)
 
     def test_direct_inference_endpoint_and_model_configured(self) -> None:
         ai_provider = (
             ANDROID_ROOT / "app/src/main/java/org/agenticai/zero/AiProvider.kt"
         ).read_text(encoding="utf-8")
         self.assertIn("http://127.0.0.1:3001/v1/chat/completions", ai_provider)
+        self.assertIn("http://127.0.0.1:8080/v1/chat/completions", ai_provider)
+        self.assertIn('DEFAULT_MODEL = "auto"', ai_provider)
         self.assertIn("nvidia/nemotron-3.5-lightning:free", ai_provider)
         self.assertIn("BuildConfig.FREELLMAPI_API_KEY", ai_provider)
 

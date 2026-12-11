@@ -19,7 +19,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 enum class AiProviderKind(val label: String) {
-    DIRECT_HTTP_WITH_FALLBACK("Endpoint AI Langsung (Fallback Contoh)"),
+    DIRECT_HTTP_WITH_FALLBACK("Smart Router (FreeLLMAPI -> llama.cpp -> Contoh)"),
     OPENAI_COMPATIBLE_HTTP("Endpoint AI Langsung (Ketat)"),
     FIREBASE_REQUIRED_PLACEHOLDER("Respons Contoh")
 }
@@ -27,6 +27,8 @@ enum class AiProviderKind(val label: String) {
 data class AiProviderConfig(
     val kind: AiProviderKind = AiProviderKind.DIRECT_HTTP_WITH_FALLBACK,
     val endpoint: String = DEFAULT_ENDPOINT,
+    val llamaFallbackEndpoint: String = DEFAULT_LLAMA_FALLBACK_ENDPOINT,
+    val enableOfflineLlamaFallback: Boolean = true,
     val apiKey: String = BuildConfig.FREELLMAPI_API_KEY,
     val customHeadersRaw: String = "",
     val model: String = DEFAULT_MODEL,
@@ -52,7 +54,10 @@ data class AiProviderConfig(
 
     companion object {
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:3001/v1/chat/completions"
-        const val DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
+        const val DEFAULT_LLAMA_FALLBACK_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions"
+        const val DEFAULT_CONTROL_BASE_URL = "http://127.0.0.1:3002"
+        const val DEFAULT_MODEL = "auto"
+        const val LEGACY_FREE_MODEL = "nvidia/nemotron-3.5-lightning:free"
     }
 }
 
@@ -66,7 +71,8 @@ data class AiCompletionRequest(
 data class AiCompletionOutput(
     val text: String,
     val usedFallback: Boolean = false,
-    val fallbackReason: String? = null
+    val fallbackReason: String? = null,
+    val usedOfflineLlama: Boolean = false
 )
 
 sealed class AiProviderException(
@@ -111,7 +117,8 @@ interface AiServiceProvider {
 /**
  * Implementasi HTTP OpenAI-compatible langsung dari Android tanpa bergantung pada bridge file.
  * Mengirim POST ke endpoint (default http://127.0.0.1:3001/v1/chat/completions) dengan body:
- * {"model": "...", "messages": [{"role": "user", "content": "..."}]}.
+ * {"model": "auto", "messages": [{"role": "user", "content": "..."}]}.
+ * Memastikan cleartext HTTP hanya ke 127.0.0.1 / localhost dan seluruh pesan galat diredaksi.
  */
 class OpenAiCompatibleHttpProvider(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -126,6 +133,12 @@ class OpenAiCompatibleHttpProvider(
         }
 
         val resolvedUrl = resolveChatCompletionsUrl(rawEndpoint)
+        if (!EndpointSecurityValidator.isAllowedEndpointUrl(resolvedUrl)) {
+            throw AiProviderException.ServiceUnavailable(
+                "Endpoint ditolak oleh kebijakan keamanan: cleartext HTTP hanya diizinkan untuk 127.0.0.1 atau localhost."
+            )
+        }
+
         val combinedUserContent = buildCombinedUserContent(request.systemPrompt, request.userPrompt)
         val payload = buildChatCompletionsPayload(
             model = request.config.model.ifBlank { AiProviderConfig.DEFAULT_MODEL },
@@ -150,7 +163,9 @@ class OpenAiCompatibleHttpProvider(
             }
         } catch (e: Exception) {
             throw AiProviderException.ServiceUnavailable(
-                "Gagal membuka koneksi ke $resolvedUrl (${e.localizedMessage ?: "URL atau jaringan tidak valid"}).",
+                SecretRedactor.redact(
+                    "Gagal membuka koneksi ke $resolvedUrl (${e.localizedMessage ?: "URL atau jaringan tidak valid"})."
+                ),
                 e
             )
         }
@@ -176,12 +191,12 @@ class OpenAiCompatibleHttpProvider(
                 }.orEmpty()
 
                 if (statusCode == 401 || statusCode == 403) {
-                    val detail = extractErrorMessage(rawBody)
+                    val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
                     val keyHint = if (request.config.apiKey.isBlank() ||
                         request.config.apiKey == "MY_FREELLMAPI_API_KEY"
                     ) {
-                        " Pastikan FREELLMAPI_API_KEY sudah diisi di Secrets panel atau .env."
+                        " Pastikan FREELLMAPI_API_KEY sudah diisi di brankas terenkripsi atau Secrets."
                     } else {
                         ""
                     }
@@ -190,14 +205,14 @@ class OpenAiCompatibleHttpProvider(
                     )
                 }
                 if (statusCode == 429) {
-                    val detail = extractErrorMessage(rawBody)
+                    val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
                     throw AiProviderException.RateLimited(
                         "Status HTTP 429 (terlalu banyak permintaan)$suffix."
                     )
                 }
                 if (statusCode != HttpURLConnection.HTTP_OK) {
-                    val detail = extractErrorMessage(rawBody)
+                    val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
                     throw AiProviderException.ServiceUnavailable(
                         "Status HTTP $statusCode dari $resolvedUrl$suffix."
@@ -232,7 +247,9 @@ class OpenAiCompatibleHttpProvider(
                     AiProviderException.Aborted("Dihentikan oleh pengguna", e)
                 } else {
                     AiProviderException.ServiceUnavailable(
-                        "Gagal terhubung ke $resolvedUrl (${e.localizedMessage ?: e.javaClass.simpleName}).",
+                        SecretRedactor.redact(
+                            "Gagal terhubung ke $resolvedUrl (${e.localizedMessage ?: e.javaClass.simpleName})."
+                        ),
                         e
                     )
                 }
@@ -299,10 +316,6 @@ class OpenAiCompatibleHttpProvider(
     }
 }
 
-/**
- * Penyedia respons contoh berlabel jelas ketika penyiapan Firebase AI Logic tidak aktif
- * dan panggilan langsung ke endpoint AI gagal atau mode simulasi dipilih.
- */
 class FirebaseRequiredPlaceholderProvider(
     private val simulatedDelayMs: Long = 350L
 ) : AiServiceProvider {
@@ -364,7 +377,7 @@ class FirebaseRequiredPlaceholderProvider(
         return buildString {
             if (!failureReason.isNullOrBlank()) {
                 appendLine("[Respons Contoh - Gagal memanggil endpoint AI langsung]")
-                appendLine("Alasan kegagalan: $failureReason")
+                appendLine("Alasan kegagalan: ${SecretRedactor.redact(failureReason)}")
             } else {
                 appendLine("[Respons Contoh - Mode simulasi lokal]")
             }
@@ -380,8 +393,8 @@ class FirebaseRequiredPlaceholderProvider(
                 appendLine("Konteks sebelumnya diringkas dan dilanjutkan ke tahap ini.")
             }
             append(
-                "Catatan: Pastikan layanan freellmapi lokal aktif di http://127.0.0.1:3001/v1/chat/completions " +
-                    "atau atur endpoint Penyedia AI di menu header untuk menerima jawaban model asli."
+                "Catatan: Pastikan layanan FreeLLMAPI lokal aktif di http://127.0.0.1:3001/v1/chat/completions " +
+                    "atau fallback offline llama.cpp di http://127.0.0.1:8080/v1/chat/completions."
             )
         }.trim()
     }
@@ -413,23 +426,55 @@ class SwappableAiProviderRegistry(
                     AiCompletionOutput(
                         text = realText,
                         usedFallback = false,
-                        fallbackReason = null
+                        fallbackReason = null,
+                        usedOfflineLlama = false
                     )
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (aborted: AiProviderException.Aborted) {
                     throw aborted
-                } catch (ex: Exception) {
-                    val reason = ex.message?.takeIf { it.isNotBlank() }
-                        ?: "Layanan AI langsung tidak dapat dijangkau."
+                } catch (primaryEx: Exception) {
+                    val primaryReason = SecretRedactor.redact(
+                        primaryEx.message?.takeIf { it.isNotBlank() }
+                            ?: "Layanan FreeLLMAPI langsung tidak dapat dijangkau."
+                    )
+
+                    val llamaEndpoint = request.config.llamaFallbackEndpoint.trim()
+                    if (request.config.enableOfflineLlamaFallback &&
+                        llamaEndpoint.isNotEmpty() &&
+                        llamaEndpoint != request.config.endpoint.trim()
+                    ) {
+                        val llamaAttempt = runCatching {
+                            httpProvider.generate(
+                                request.copy(
+                                    config = request.config.copy(
+                                        endpoint = llamaEndpoint,
+                                        apiKey = "",
+                                        connectTimeoutMs = minOf(request.config.connectTimeoutMs, 5_000),
+                                        readTimeoutMs = minOf(request.config.readTimeoutMs, 30_000)
+                                    )
+                                )
+                            )
+                        }
+                        if (llamaAttempt.isSuccess) {
+                            return AiCompletionOutput(
+                                text = llamaAttempt.getOrThrow(),
+                                usedFallback = false,
+                                fallbackReason = "Menggunakan fallback offline llama.cpp karena primary gagal: $primaryReason",
+                                usedOfflineLlama = true
+                            )
+                        }
+                    }
+
                     val fallbackText = placeholderProvider.generateSampleResponse(
                         request = request,
-                        failureReason = reason
+                        failureReason = primaryReason
                     )
                     AiCompletionOutput(
                         text = fallbackText,
                         usedFallback = true,
-                        fallbackReason = reason
+                        fallbackReason = primaryReason,
+                        usedOfflineLlama = false
                     )
                 }
             }

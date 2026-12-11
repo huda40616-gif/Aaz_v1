@@ -9,6 +9,13 @@ enum class StudioMode(val wireValue: String, val label: String) {
     MULTI("multi", "Multi agent")
 }
 
+enum class StudioTab(val title: String) {
+    STUDIO("Studio"),
+    DEPARTMENTS("6 Departemen"),
+    SERVICES_HEAL("Layanan & Heal"),
+    DELETE_GATE("Gerbang Hapus")
+}
+
 enum class AgentStatus(val label: String) {
     SIAP("siap"),
     BEKERJA("bekerja"),
@@ -20,6 +27,21 @@ enum class AgentStatus(val label: String) {
         fun fromWire(value: String?): AgentStatus {
             val normalized = value?.trim()?.lowercase(Locale.ROOT).orEmpty()
             return entries.firstOrNull { it.label == normalized } ?: SIAP
+        }
+    }
+}
+
+enum class DeleteApprovalStatus(val label: String) {
+    PENDING_OWNER_APPROVAL("Menunggu Izin Owner"),
+    APPROVED("Disetujui Owner"),
+    REJECTED("Ditolak"),
+    EXECUTED("Dieksekusi"),
+    CANCELLED("Dibatalkan");
+
+    companion object {
+        fun fromWire(value: String?): DeleteApprovalStatus {
+            val upper = value?.trim()?.uppercase(Locale.ROOT).orEmpty()
+            return entries.firstOrNull { it.name == upper } ?: PENDING_OWNER_APPROVAL
         }
     }
 }
@@ -50,6 +72,44 @@ data class AgentProfile(
         }
     }
 }
+
+data class DepartmentInfo(
+    val id: String,
+    val displayName: String,
+    val mappedAgents: String,
+    val statusLabel: String = "siap",
+    val currentTask: String = "",
+    val lastError: String = ""
+)
+
+data class ServiceStatusEntry(
+    val serviceId: String,
+    val label: String,
+    val endpoint: String,
+    val healthy: Boolean,
+    val statusLabel: String,
+    val latencyMs: Long = 0L,
+    val autoHealCount: Int = 0,
+    val detail: String = ""
+)
+
+data class DeleteApprovalUiItem(
+    val requestId: String,
+    val targetPath: String,
+    val reason: String,
+    val requestedBy: String,
+    val status: DeleteApprovalStatus,
+    val createdAt: String = ""
+)
+
+data class AuditLogUiEntry(
+    val id: String,
+    val ts: String,
+    val component: String,
+    val action: String,
+    val outcome: String,
+    val details: String
+)
 
 data class TimelineLogEntry(
     val id: String,
@@ -82,6 +142,7 @@ data class BridgeDaemonStatus(
 )
 
 data class AgenticStudioUiState(
+    val activeTab: StudioTab = StudioTab.STUDIO,
     val mode: StudioMode = StudioMode.MULTI,
     val hasStoragePermission: Boolean = false,
     val headerStatusText: String = "Siap",
@@ -90,10 +151,22 @@ data class AgenticStudioUiState(
     val headerFeedbackIsError: Boolean = false,
     val isRunning: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isProbingServices: Boolean = false,
     val goalInput: String = "",
     val newAgentNameInput: String = "",
     val newAgentRoleInput: String = "",
     val agents: List<AgentProfile> = StudioDefaults.defaultAgents(),
+    val departments: List<DepartmentInfo> = StudioDefaults.defaultDepartments(),
+    val services: List<ServiceStatusEntry> = StudioDefaults.defaultServiceEntries(),
+    val deleteApprovals: List<DeleteApprovalUiItem> = emptyList(),
+    val auditLogs: List<AuditLogUiEntry> = emptyList(),
+    val controlServerReachable: Boolean = false,
+    val autoHealActive: Boolean = true,
+    val watchdogRunning: Boolean = false,
+    val serviceState: ServiceState = ServiceState.UNKNOWN,
+    val lastHealSummary: String = "Pemantauan otonom aktif. Memeriksa layanan lokal secara otomatis.",
+    val deletePathInput: String = "",
+    val deleteReasonInput: String = "",
     val logs: List<TimelineLogEntry> = emptyList(),
     val stepChips: List<StepOutputChip> = emptyList(),
     val resultText: String = "",
@@ -107,7 +180,13 @@ data class AgenticStudioUiState(
     val bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
     val providerConfig: AiProviderConfig = AiProviderConfig(),
     val showProviderDialog: Boolean = false
-)
+) {
+    val pendingDeleteCount: Int
+        get() = deleteApprovals.count {
+            it.status == DeleteApprovalStatus.PENDING_OWNER_APPROVAL ||
+                it.status == DeleteApprovalStatus.APPROVED
+        }
+}
 
 object StudioDefaults {
     fun defaultAgents(): List<AgentProfile> = listOf(
@@ -137,6 +216,79 @@ object StudioDefaults {
         )
     )
 
+    fun defaultDepartments(): List<DepartmentInfo> = listOf(
+        DepartmentInfo(
+            id = "research",
+            displayName = "Research & Intelligence",
+            mappedAgents = "Peneliti / Researcher"
+        ),
+        DepartmentInfo(
+            id = "planning",
+            displayName = "Planning & Strategy",
+            mappedAgents = "Perencana / Planner"
+        ),
+        DepartmentInfo(
+            id = "development",
+            displayName = "Development & Engineering",
+            mappedAgents = "Penulis / Coder & Builder"
+        ),
+        DepartmentInfo(
+            id = "operations",
+            displayName = "Operations & Infrastructure",
+            mappedAgents = "Watchdog / Self-Heal & Bridge"
+        ),
+        DepartmentInfo(
+            id = "business",
+            displayName = "Business & Finance",
+            mappedAgents = "Router Kuota & Efisiensi Model"
+        ),
+        DepartmentInfo(
+            id = "quality",
+            displayName = "Quality & Governance",
+            mappedAgents = "Pengkritik / Reviewer & Gerbang Hapus"
+        )
+    )
+
+    fun defaultServiceEntries(): List<ServiceStatusEntry> = listOf(
+        ServiceStatusEntry(
+            serviceId = "freellmapi",
+            label = "FreeLLMAPI (Primary)",
+            endpoint = AiProviderConfig.DEFAULT_ENDPOINT,
+            healthy = false,
+            statusLabel = "MENUNGGU",
+            detail = "Menunggu pemeriksaan awal"
+        ),
+        ServiceStatusEntry(
+            serviceId = "control_server",
+            label = "Control Server AAZ v2",
+            endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
+            healthy = false,
+            statusLabel = "MENUNGGU",
+            detail = "Menunggu pemeriksaan awal"
+        ),
+        ServiceStatusEntry(
+            serviceId = "llama_cpp",
+            label = "llama.cpp (Fallback Offline)",
+            endpoint = AiProviderConfig.DEFAULT_LLAMA_FALLBACK_ENDPOINT,
+            healthy = false,
+            statusLabel = "OPSIONAL",
+            detail = "Siaga sebagai cadangan offline lokal"
+        )
+    )
+
+    fun mapAgentNameToDepartmentId(agentName: String): String {
+        val lower = agentName.trim().lowercase(Locale.ROOT)
+        return when {
+            lower.contains("peneliti") || lower.contains("research") || lower.contains("analis") -> "research"
+            lower.contains("perencana") || lower.contains("plan") -> "planning"
+            lower.contains("penulis") || lower.contains("dev") || lower.contains("code") -> "development"
+            lower.contains("ops") || lower.contains("infra") || lower.contains("heal") -> "operations"
+            lower.contains("bisnis") || lower.contains("finan") || lower.contains("kuota") -> "business"
+            lower.contains("kritik") || lower.contains("review") || lower.contains("audit") -> "quality"
+            else -> "development"
+        }
+    }
+
     fun formatSecondsMs(ms: Long): String {
         val safe = maxOf(0L, ms)
         return String.format(Locale.US, "%04.1f dtk", safe / 1000.0)
@@ -164,7 +316,7 @@ object StudioDefaults {
         val stepsArray: JSONArray = try {
             val root = JSONObject(slice)
             root.optJSONArray("steps") ?: return emptyList()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             return emptyList()
         }
 
@@ -186,7 +338,8 @@ object StudioDefaults {
     }
 
     fun translateErrorToIndonesian(codeOrMessage: String): String {
-        val lower = codeOrMessage.lowercase(Locale.ROOT)
+        val redacted = SecretRedactor.redact(codeOrMessage)
+        val lower = redacted.lowercase(Locale.ROOT)
         return when {
             lower.contains("aborted") || lower.contains("dihentikan") || lower.contains("cancel") ->
                 "Dihentikan oleh pengguna"
@@ -198,8 +351,8 @@ object StudioDefaults {
             lower.contains("service_unavailable") || lower.contains("belum tersedia") ||
                 lower.contains("connection refused") || lower.contains("proxy") ->
                 "Layanan AI belum tersedia."
-            codeOrMessage.isBlank() -> "Gagal memproses permintaan di jembatan AAZ."
-            else -> codeOrMessage.trim()
+            redacted.isBlank() -> "Gagal memproses permintaan di jembatan AAZ."
+            else -> redacted.trim()
         }
     }
 }

@@ -97,7 +97,9 @@ import org.agenticai.zero.ui.theme.StudioTextSecondary
 fun StudioHeaderPanel(
     state: AgenticStudioUiState,
     onSwitchMode: (StudioMode) -> Unit,
-    onOpenProviderDialog: () -> Unit = {}
+    onOpenProviderDialog: () -> Unit = {},
+    onSelectTab: (StudioTab) -> Unit = {},
+    onProbeAndHeal: () -> Unit = {}
 ) {
     val statusTextColor = when (state.headerBadgeKind) {
         HeaderBadgeKind.RUNNING -> StudioTextPrimary
@@ -222,16 +224,127 @@ fun StudioHeaderPanel(
             }
         }
 
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioTab.entries.forEach { tab ->
+                val selected = state.activeTab == tab
+                val label = if (tab == StudioTab.DELETE_GATE && state.pendingDeleteCount > 0) {
+                    "${tab.title} (${state.pendingDeleteCount})"
+                } else {
+                    tab.title
+                }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) StudioBlueMain else StudioPanelElevated)
+                        .border(
+                            1.dp,
+                            when {
+                                selected -> StudioBlueBright
+                                tab == StudioTab.DELETE_GATE && state.pendingDeleteCount > 0 -> StudioDangerBorder
+                                else -> StudioPanelBorder
+                            },
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { onSelectTab(tab) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .testTag("nav_tab_${tab.name}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = when {
+                            selected -> StudioTextPrimary
+                            tab == StudioTab.DELETE_GATE && state.pendingDeleteCount > 0 -> StudioDangerSoft
+                            else -> StudioTextSecondary
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+            HealthChip(
+                state = state.serviceState,
+                onClick = onProbeAndHeal
+            )
+        }
+
         val feedback = state.headerFeedback
         if (!feedback.isNullOrBlank()) {
             Text(
-                text = feedback,
+                text = Endpoint.redact(feedback, state.providerConfig.apiKey),
                 color = if (state.headerFeedbackIsError) StudioDangerSoft else StudioBlueBright,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.testTag("header_feedback_text")
             )
         }
+    }
+}
+
+@Composable
+fun HealthChip(
+    state: ServiceState,
+    onClick: () -> Unit = {}
+) {
+    val (dotColor, bgColor, borderColor, textColor) = when (state) {
+        ServiceState.ONLINE -> listOf(
+            Color(0xFF4CAF50),
+            StudioBlueMain.copy(alpha = 0.14f),
+            StudioPanelBorderStrong,
+            StudioBlueBright
+        )
+        ServiceState.OFFLINE -> listOf(
+            Color(0xFFF44336),
+            StudioDangerBg,
+            StudioDangerBorder,
+            StudioDangerSoft
+        )
+        ServiceState.RECOVERING -> listOf(
+            Color(0xFFFFC107),
+            StudioPanelElevated,
+            StudioBlueBright,
+            StudioTextPrimary
+        )
+        ServiceState.UNKNOWN -> listOf(
+            Color.Gray,
+            StudioPanelElevated,
+            StudioPanelBorder,
+            StudioTextSecondary
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(999.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag("service_health_chip"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = state.label,
+            color = textColor,
+            fontSize = 11.sp,
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
 
@@ -547,7 +660,7 @@ private fun AddAgentFormCard(
 }
 
 @Composable
-private fun StudioCompactField(
+internal fun StudioCompactField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
@@ -809,7 +922,8 @@ fun StudioResultPanel(
                     if (text.isBlank()) {
                         onCopyResult(false)
                     } else {
-                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                        val sanitized = Endpoint.redact(text, state.providerConfig.apiKey)
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(sanitized))
                         onCopyResult(true)
                     }
                 },
@@ -938,6 +1052,8 @@ fun StudioProviderDialog(
 ) {
     var selectedKind by remember(initialConfig) { mutableStateOf(initialConfig.kind) }
     var endpointInput by remember(initialConfig) { mutableStateOf(initialConfig.endpoint) }
+    var llamaEndpointInput by remember(initialConfig) { mutableStateOf(initialConfig.llamaFallbackEndpoint) }
+    var enableLlamaFallback by remember(initialConfig) { mutableStateOf(initialConfig.enableOfflineLlamaFallback) }
     var modelInput by remember(initialConfig) { mutableStateOf(initialConfig.model) }
     var apiKeyInput by remember(initialConfig) { mutableStateOf(initialConfig.apiKey) }
     var headersInput by remember(initialConfig) { mutableStateOf(initialConfig.customHeadersRaw) }
@@ -1000,17 +1116,76 @@ fun StudioProviderDialog(
                 StudioCompactField(
                     value = endpointInput,
                     onValueChange = { endpointInput = it },
-                    placeholder = "Endpoint (contoh: http://127.0.0.1:3001/v1/chat/completions)",
+                    placeholder = "Endpoint utama (http://127.0.0.1:3001/v1/chat/completions)",
                     enabled = true,
                     tag = "provider_endpoint_input"
                 )
                 StudioCompactField(
                     value = modelInput,
                     onValueChange = { modelInput = it },
-                    placeholder = "Nama model (contoh: nvidia/nemotron-3.5-lightning:free)",
+                    placeholder = "Nama model (auto atau nvidia/nemotron-3.5-lightning:free)",
                     enabled = true,
                     tag = "provider_model_input"
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { modelInput = AiProviderConfig.DEFAULT_MODEL },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("preset_model_auto_button"),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, StudioPanelBorder)
+                    ) {
+                        Text(text = "auto (Router)", fontSize = 11.sp, color = StudioBlueBright)
+                    }
+                    OutlinedButton(
+                        onClick = { modelInput = AiProviderConfig.LEGACY_FREE_MODEL },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("preset_model_nemotron_button"),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, StudioPanelBorder)
+                    ) {
+                        Text(text = "nemotron-3.5:free", fontSize = 11.sp, color = StudioBlueBright)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { enableLlamaFallback = !enableLlamaFallback },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = enableLlamaFallback,
+                        onCheckedChange = { enableLlamaFallback = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = StudioBlueMain,
+                            uncheckedColor = StudioTextSecondary,
+                            checkmarkColor = StudioTextPrimary
+                        ),
+                        modifier = Modifier.testTag("enable_llama_fallback_checkbox")
+                    )
+                    Text(
+                        text = "Aktifkan fallback offline llama.cpp saat primary gagal",
+                        color = StudioTextPrimary,
+                        fontSize = 12.sp
+                    )
+                }
+                if (enableLlamaFallback) {
+                    StudioCompactField(
+                        value = llamaEndpointInput,
+                        onValueChange = { llamaEndpointInput = it },
+                        placeholder = "Endpoint llama.cpp (http://127.0.0.1:8080/v1/chat/completions)",
+                        enabled = true,
+                        tag = "provider_llama_endpoint_input"
+                    )
+                }
                 BasicTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
@@ -1028,7 +1203,7 @@ fun StudioProviderDialog(
                     decorationBox = { inner ->
                         if (apiKeyInput.isEmpty()) {
                             Text(
-                                text = "Kunci API / Bearer token (opsional, hanya di memori)",
+                                text = "Kunci API / Bearer token (disimpan di SecretVault terenkripsi)",
                                 color = StudioTextSecondary,
                                 fontSize = 13.sp
                             )
@@ -1081,6 +1256,8 @@ fun StudioProviderDialog(
                             initialConfig.copy(
                                 kind = selectedKind,
                                 endpoint = endpointInput.trim(),
+                                llamaFallbackEndpoint = llamaEndpointInput.trim(),
+                                enableOfflineLlamaFallback = enableLlamaFallback,
                                 model = modelInput.trim(),
                                 apiKey = apiKeyInput,
                                 customHeadersRaw = headersInput

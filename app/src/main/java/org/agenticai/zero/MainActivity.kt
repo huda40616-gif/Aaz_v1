@@ -2,6 +2,7 @@ package org.agenticai.zero
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -16,6 +17,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -25,6 +27,14 @@ class MainActivity : ComponentActivity() {
 
     private val bridgeViewModel: GuidedBridgeViewModel by viewModels()
     private var hasStoragePermissionState by mutableStateOf(false)
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startWatchdogServiceSafely()
+        }
+    }
 
     private val legacyStoragePermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -50,6 +60,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         DisplayRefreshHelper.applyPreferredRefreshRate(this)
+
+        bridgeViewModel.attachSecretVault(SecretVault(this))
+        bridgeViewModel.attachApprovalRepository(
+            ApprovalRepository(
+                context = applicationContext,
+                activeKeyProvider = { bridgeViewModel.uiState.value.providerConfig.apiKey }
+            )
+        )
+        bridgeViewModel.startHealthMonitoring(applicationContext)
+        ensureNotificationsAndWatchdog()
 
         hasStoragePermissionState = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
         if (hasStoragePermissionState) {
@@ -84,6 +104,33 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private fun ensureNotificationsAndWatchdog() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startWatchdogServiceSafely()
+            } else {
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        } else {
+            startWatchdogServiceSafely()
+        }
+    }
+
+    private fun startWatchdogServiceSafely() {
+        val started = runCatching {
+            val svcIntent = Intent(this, AazWatchdogService::class.java)
+            ContextCompat.startForegroundService(this, svcIntent)
+            true
+        }.getOrDefault(false)
+        bridgeViewModel.setWatchdogRunning(started)
     }
 
     private fun requestStorageAccess() {

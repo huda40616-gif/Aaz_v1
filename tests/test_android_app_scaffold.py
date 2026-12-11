@@ -1,7 +1,8 @@
 """Scaffold check for Android App module.
 
-Validates that the essential Android project structure and required
-Java source files exist before attempting a debug APK build.
+Validates that the essential Android project structure exists
+before attempting a debug APK build. Checks structure relative
+to the project root where the test is located.
 """
 import os
 import unittest
@@ -13,10 +14,12 @@ class TestAndroidAppScaffold(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        # Resolve from test file location: tests/ -> project root -> android-app/app/
+        # Resolve paths relative to test file location
         test_dir = Path(__file__).resolve().parent
-        project_root = test_dir.parent.parent
-        cls.android_app = project_root / "android-app" / "app"
+        # Project root is parent of tests/ directory
+        cls.project_root = test_dir.parent.parent
+        # Android app is at android-app/app/ relative to project root
+        cls.android_app = cls.project_root / "android-app" / "app"
 
     def test_gradle_kts_exists(self):
         """build.gradle.kts must exist at the android-app/app root."""

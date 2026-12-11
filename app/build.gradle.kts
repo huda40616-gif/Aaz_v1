@@ -11,6 +11,7 @@ plugins {
 android {
   namespace = "org.agenticai.zero"
   compileSdk = 35
+  buildToolsVersion = "36.0.0"
 
   defaultConfig {
     applicationId = "org.agenticai.zero"

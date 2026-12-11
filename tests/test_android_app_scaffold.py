@@ -140,8 +140,14 @@ class AndroidAppScaffoldTest(unittest.TestCase):
         if wf_path.is_file():
             wf = wf_path.read_text(encoding="utf-8")
             self.assertNotIn("android-actions/setup-android@v3", wf)
+            self.assertEqual(wf.count("android-actions/setup-android"), 1)
+            self.assertIn("android-actions/setup-android@v4", wf)
+            self.assertIn("packages: ''", wf)
+            self.assertNotIn("sdkmanager tools", wf)
+            self.assertNotIn("sdkmanager --update", wf)
             self.assertNotIn("actions/upload-artifact@v3", wf)
             self.assertIn("actions/upload-artifact@v4", wf)
+            self.assertIn("platform-tools", wf)
             self.assertIn("platforms;android-35", wf)
             self.assertIn("build-tools;36.0.0", wf)
 

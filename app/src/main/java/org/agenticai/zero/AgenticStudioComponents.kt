@@ -91,6 +91,8 @@ import org.agenticai.zero.ui.theme.StudioPanelBorderStrong
 import org.agenticai.zero.ui.theme.StudioPanelElevated
 import org.agenticai.zero.ui.theme.StudioTextPrimary
 import org.agenticai.zero.ui.theme.StudioTextSecondary
+import org.agenticai.zero.ui.theme.StudioYellowAccent
+import org.agenticai.zero.ui.theme.StudioYellowGlow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -120,9 +122,9 @@ fun StudioHeaderPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -135,14 +137,14 @@ fun StudioHeaderPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Canvas(modifier = Modifier.size(16.dp)) {
+                Canvas(modifier = Modifier.size(18.dp)) {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(StudioBlueBright, StudioBlueMain.copy(alpha = 0.45f), Color.Transparent)
+                            colors = listOf(StudioYellowAccent, StudioYellowGlow, Color.Transparent)
                         ),
                         radius = size.minDimension / 2f
                     )
-                    drawCircle(color = StudioBlueBright, radius = 4.5.dp.toPx())
+                    drawCircle(color = StudioYellowAccent, radius = 5.dp.toPx())
                 }
                 Text(
                     text = stringResource(R.string.app_name),
@@ -307,9 +309,9 @@ fun HealthChip(
             StudioDangerSoft
         )
         ServiceState.RECOVERING -> listOf(
-            Color(0xFFFFC107),
+            StudioYellowAccent,
             StudioPanelElevated,
-            StudioBlueBright,
+            StudioYellowAccent,
             StudioTextPrimary
         )
         ServiceState.UNKNOWN -> listOf(
@@ -407,9 +409,9 @@ fun StudioAgentsPanel(
     Column(
         modifier = modifier
             .then(if (hasBoundedHeight) Modifier.heightIn(max = maxPanelHeight) else Modifier)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -489,12 +491,12 @@ private fun AgentItemCard(
     val isWorking = agent.status == AgentStatus.BEKERJA
     val isDimmed = !agent.active || agent.status == AgentStatus.NONAKTIF
     val borderColor by animateColorAsState(
-        targetValue = if (isWorking) StudioBlueBright else StudioPanelBorder,
+        targetValue = if (isWorking) StudioYellowAccent.copy(alpha = 0.72f) else StudioPanelBorder,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "agentBorder"
     )
     val statusColor = when (agent.status) {
-        AgentStatus.BEKERJA -> StudioBlueBright
+        AgentStatus.BEKERJA -> StudioYellowAccent
         AgentStatus.SELESAI -> StudioTextPrimary
         AgentStatus.GAGAL -> StudioDangerSoft
         else -> StudioTextSecondary
@@ -504,9 +506,9 @@ private fun AgentItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (isDimmed) 0.48f else 1f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (isWorking) StudioPanelElevated else StudioPanelElevated)
-            .border(if (isWorking) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(StudioPanelElevated)
+            .border(if (isWorking) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -515,13 +517,26 @@ private fun AgentItemCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = agent.name,
-                color = if (isDimmed) StudioTextSecondary else StudioTextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                if (isWorking) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(StudioYellowAccent)
+                    )
+                }
+                Text(
+                    text = agent.name,
+                    color = if (isDimmed) StudioTextSecondary else StudioTextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Text(
                 text = StudioDefaults.formatSecondsMs(liveElapsedMs),
                 color = if (isDimmed) StudioTextSecondary else StudioBlueBright,
@@ -709,9 +724,9 @@ fun StudioLogsPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -807,7 +822,7 @@ private fun TimelineLogRow(
                 if (!isLast) {
                     val lineX = 9.dp.toPx()
                     drawLine(
-                        color = StudioBlueMain.copy(alpha = 0.5f),
+                        color = StudioBlueBright.copy(alpha = 0.45f),
                         start = Offset(lineX, 16.dp.toPx()),
                         end = Offset(lineX, size.height + 10.dp.toPx()),
                         strokeWidth = 2.dp.toPx(),
@@ -828,8 +843,8 @@ private fun TimelineLogRow(
                 if (entry.isError) {
                     drawCircle(color = StudioDangerSoft, radius = 5.dp.toPx())
                 } else {
-                    drawCircle(color = StudioBlueMain.copy(alpha = 0.35f), radius = 7.dp.toPx())
-                    drawCircle(color = StudioBlueMain, radius = 5.dp.toPx())
+                    drawCircle(color = StudioYellowGlow, radius = 7.dp.toPx())
+                    drawCircle(color = StudioYellowAccent, radius = 5.dp.toPx())
                 }
             }
         }
@@ -837,12 +852,12 @@ private fun TimelineLogRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(if (entry.isError) StudioDangerBg else StudioPanelElevated)
                 .border(
                     1.dp,
                     if (entry.isError) StudioDangerBorder else StudioPanelBorder,
-                    RoundedCornerShape(12.dp)
+                    RoundedCornerShape(16.dp)
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -888,9 +903,9 @@ fun StudioResultPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -1063,9 +1078,9 @@ fun StudioProviderDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .background(StudioPanelBg)
-                .border(1.dp, StudioPanelBorderStrong, RoundedCornerShape(16.dp))
+                .border(1.dp, StudioPanelBorderStrong, RoundedCornerShape(22.dp))
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)

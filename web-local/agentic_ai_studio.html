@@ -1,0 +1,1507 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Agentic AI Studio</title>
+  <style>
+    /* Variabel warna & desain AAZ v2: efek kaca biru transparan + aksen kuning aktivitas */
+    :root {
+      --bg: #071426;
+      --kaca: linear-gradient(150deg, rgba(54, 128, 246, 0.22), rgba(20, 62, 138, 0.13));
+      --kaca-kuat: linear-gradient(155deg, rgba(64, 142, 255, 0.20), rgba(24, 72, 156, 0.12));
+      --garis: rgba(135, 198, 255, 0.28);
+      --garis-kilap: rgba(200, 232, 255, 0.22);
+      --teks: #eef5ff;
+      --teks-sekunder: #a6c2e8;
+      --aksen: #2e7cf6;
+      --aksen-glow: rgba(46, 124, 246, 0.42);
+      --aksen-lembut: rgba(59, 130, 246, 0.24);
+      --kuning: #facc15;
+      --kuning-terang: #fde047;
+      --kuning-glow: rgba(250, 204, 21, 0.55);
+      --sukses: #6fd3a6;
+      --peringatan: #f0b35a;
+      --bahaya: #f08a96;
+      --transisi: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--teks);
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(ellipse 80% 48% at 22% 0%, rgba(56, 148, 255, 0.34), transparent 68%),
+        radial-gradient(ellipse 65% 45% at 85% 92%, rgba(37, 99, 235, 0.28), transparent 65%),
+        repeating-linear-gradient(0deg, rgba(148, 200, 255, 0.05) 0 1px, transparent 1px 32px),
+        repeating-linear-gradient(90deg, rgba(148, 200, 255, 0.05) 0 1px, transparent 1px 32px);
+      background-attachment: fixed;
+      padding: 16px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Wadah utama dioptimalkan untuk tablet ~1200px potret dan layar sempit */
+    .wadah {
+      max-width: 1168px;
+      margin: 0 auto;
+    }
+
+    /* Efek frosted glass biru transparan dengan sudut membulat */
+    .kaca {
+      background: var(--kaca);
+      border: 1px solid var(--garis);
+      border-radius: 24px;
+      backdrop-filter: blur(22px) saturate(165%);
+      -webkit-backdrop-filter: blur(22px) saturate(165%);
+      box-shadow:
+        0 12px 34px rgba(3, 12, 28, 0.36),
+        inset 0 1px 0 var(--garis-kilap);
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+
+    .kartu {
+      background: var(--kaca-kuat);
+      border: 1px solid var(--garis);
+      border-radius: 20px;
+      backdrop-filter: blur(18px) saturate(155%);
+      -webkit-backdrop-filter: blur(18px) saturate(155%);
+      box-shadow:
+        0 8px 24px rgba(3, 12, 28, 0.24),
+        inset 0 1px 0 rgba(195, 228, 255, 0.18);
+      padding: 16px;
+      transition: border-color var(--transisi), background var(--transisi), box-shadow var(--transisi), transform var(--transisi);
+    }
+
+    .kartu:hover {
+      border-color: rgba(160, 214, 255, 0.44);
+    }
+
+    .kartu.aktif {
+      border-color: rgba(250, 204, 21, 0.58);
+      box-shadow:
+        0 0 22px rgba(250, 204, 21, 0.14),
+        0 0 0 1px rgba(135, 198, 255, 0.28) inset;
+    }
+
+    /* Tipografi hierarkis */
+    h1 {
+      font-size: 20px;
+      font-weight: 600;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      letter-spacing: -0.01em;
+    }
+
+    h2 {
+      font-size: 17px;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+
+    h3 {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    p {
+      margin: 6px 0;
+      color: var(--teks-sekunder);
+      font-size: 14px;
+    }
+
+    .keterangan {
+      font-size: 13px;
+      color: var(--teks-sekunder);
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+    }
+
+    /* Lingkaran dan titik aktivitas beraksen kuning */
+    .titik-glow {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: var(--kuning);
+      box-shadow: 0 0 12px var(--kuning), 0 0 22px var(--kuning-glow);
+      flex: 0 0 auto;
+    }
+
+    .titik-aktivitas {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--kuning);
+      box-shadow: 0 0 8px var(--kuning-glow);
+      flex: 0 0 auto;
+    }
+
+    .baris {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .kelompok-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Pill status berbahan kaca biru transparan */
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+      border: 1px solid var(--garis);
+      color: var(--teks-sekunder);
+      background: rgba(38, 102, 214, 0.20);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: background var(--transisi), border-color var(--transisi), color var(--transisi);
+    }
+
+    .pill.biru {
+      color: #dcebff;
+      border-color: rgba(135, 198, 255, 0.55);
+      background: var(--aksen-lembut);
+      box-shadow: 0 0 14px rgba(59, 130, 246, 0.25);
+    }
+
+    .pill.sukses {
+      color: var(--sukses);
+      border-color: rgba(111, 211, 166, 0.45);
+      background: rgba(111, 211, 166, 0.14);
+    }
+
+    .pill.peringatan {
+      color: var(--kuning-terang);
+      border-color: rgba(250, 204, 21, 0.5);
+      background: rgba(250, 204, 21, 0.14);
+    }
+
+    .pill.bahaya {
+      color: var(--bahaya);
+      border-color: rgba(240, 138, 150, 0.5);
+      background: rgba(240, 138, 150, 0.16);
+    }
+
+    .pill.pratinjau {
+      color: #d6e7ff;
+      border-style: dashed;
+      border-color: rgba(135, 198, 255, 0.45);
+      background: rgba(46, 124, 246, 0.14);
+    }
+
+    /* Navigasi segmented control kaca biru transparan */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin-top: 14px;
+      padding: 6px;
+      border-radius: 18px;
+      background: rgba(12, 36, 78, 0.45);
+      border: 1px solid var(--garis);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    .tabs::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tab-btn {
+      flex: 1 0 auto;
+      min-height: 44px;
+      padding: 10px 16px;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--teks-sekunder);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background var(--transisi), color var(--transisi), box-shadow var(--transisi), border-color var(--transisi);
+    }
+
+    .tab-btn:hover {
+      color: var(--teks);
+      background: rgba(64, 142, 255, 0.22);
+    }
+
+    .tab-btn.aktif {
+      color: #ffffff;
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.85), rgba(37, 99, 235, 0.72));
+      border-color: rgba(165, 214, 255, 0.48);
+      box-shadow: 0 4px 18px var(--aksen-glow);
+    }
+
+    /* Tata letak panel tab */
+    .panel-tab {
+      display: none;
+      opacity: 0;
+      transition: opacity 180ms ease;
+    }
+
+    .panel-tab.tampil {
+      display: block;
+      opacity: 1;
+    }
+
+    .dua-kolom {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: minmax(0, 1fr);
+      margin-bottom: 16px;
+    }
+
+    @media (min-width: 760px) {
+      .dua-kolom {
+        grid-template-columns: minmax(300px, 370px) minmax(0, 1fr);
+        align-items: start;
+      }
+    }
+
+    /* Tata letak 6 Departemen (Flowchart kiri + Log Pemrograman Berjalan di samping kanan pada Tab A9+ 5G) */
+    .dept-layout {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: start;
+    }
+
+    @media (min-width: 680px) {
+      .dept-layout {
+        grid-template-columns: minmax(0, 1.38fr) minmax(260px, 1fr);
+      }
+    }
+
+    .flowchart-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 0;
+    }
+
+    .flowchart-baris {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+      align-items: stretch;
+    }
+
+    @media (min-width: 680px) {
+      .flowchart-baris {
+        grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
+      }
+    }
+
+    .flow-conn-h {
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .flow-conn-v {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 26px;
+    }
+
+    .flow-conn-siku {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      height: 30px;
+    }
+
+    @media (min-width: 680px) {
+      .flow-conn-h {
+        display: flex;
+      }
+      .flow-conn-v {
+        display: none;
+      }
+      .flow-conn-siku {
+        display: flex;
+      }
+    }
+
+    .node-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(46, 124, 246, 0.28);
+      border: 1px solid rgba(160, 214, 255, 0.55);
+      color: var(--teks);
+      flex: 0 0 auto;
+    }
+
+    .node-badge.aktif {
+      background: var(--kuning);
+      border-color: var(--kuning-terang);
+      color: #061428;
+      box-shadow: 0 0 12px var(--kuning-glow);
+    }
+
+    .prog-log-scroll {
+      max-height: 460px;
+      overflow-y: auto;
+      padding: 10px 12px;
+      border-radius: 16px;
+      background: rgba(6, 19, 38, 0.48);
+      border: 1px solid var(--garis);
+    }
+
+    .grid-kartu {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    }
+
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Daftar vertikal dengan titik aktivitas kuning pada log kerja dan audit */
+    ul.ritme {
+      list-style: none;
+      margin: 10px 0 0;
+      padding: 0 0 0 6px;
+    }
+
+    ul.ritme li {
+      position: relative;
+      padding: 8px 0 10px 18px;
+      border-left: 1px solid rgba(135, 198, 255, 0.28);
+    }
+
+    ul.ritme li:last-child {
+      padding-bottom: 2px;
+    }
+
+    ul.ritme li::before {
+      content: "";
+      position: absolute;
+      left: -4.5px;
+      top: 14px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--kuning);
+      box-shadow: 0 0 10px var(--kuning-glow);
+    }
+
+    .log-meta {
+      color: var(--teks-sekunder);
+      margin-bottom: 2px;
+    }
+
+    .log-agen {
+      color: #c2ddff;
+      font-weight: 600;
+    }
+
+    .log-pesan {
+      color: var(--teks);
+      font-size: 14px;
+    }
+
+    /* Checkbox aktif di kartu agen */
+    .cek-baris {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      font-size: 13px;
+      color: var(--teks-sekunder);
+      cursor: pointer;
+      user-select: none;
+      margin-top: 4px;
+    }
+
+    .cek-baris input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--aksen);
+      cursor: pointer;
+    }
+
+    /* Form dan tombol sentuh >= 44px dengan kaca biru transparan membulat */
+    label.field-label {
+      display: block;
+      font-size: 13px;
+      color: var(--teks-sekunder);
+      margin-bottom: 6px;
+    }
+
+    textarea,
+    input[type="text"] {
+      width: 100%;
+      background: rgba(14, 42, 92, 0.42);
+      color: var(--teks);
+      border: 1px solid var(--garis);
+      border-radius: 16px;
+      padding: 12px 14px;
+      font-family: inherit;
+      font-size: 14px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: border-color var(--transisi), box-shadow var(--transisi);
+    }
+
+    textarea {
+      min-height: 108px;
+      resize: vertical;
+    }
+
+    textarea:focus,
+    input[type="text"]:focus {
+      outline: none;
+      border-color: rgba(165, 214, 255, 0.72);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.24);
+    }
+
+    .tombol {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 10px 18px;
+      border-radius: 14px;
+      border: 1px solid var(--garis);
+      background: rgba(46, 124, 246, 0.18);
+      color: var(--teks);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: background var(--transisi), border-color var(--transisi), box-shadow var(--transisi), transform var(--transisi), opacity var(--transisi);
+    }
+
+    .tombol:hover:not(:disabled) {
+      background: rgba(64, 142, 255, 0.30);
+      border-color: rgba(160, 214, 255, 0.48);
+    }
+
+    .tombol:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .tombol.utama {
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.9), rgba(37, 99, 235, 0.78));
+      border-color: rgba(165, 214, 255, 0.45);
+      color: #ffffff;
+      box-shadow: 0 4px 18px var(--aksen-glow);
+    }
+
+    .tombol.utama:hover:not(:disabled) {
+      background: linear-gradient(135deg, rgba(84, 148, 255, 0.95), rgba(46, 114, 248, 0.86));
+    }
+
+    .tombol.bahaya {
+      color: var(--bahaya);
+      border-color: rgba(240, 138, 150, 0.45);
+      background: rgba(240, 138, 150, 0.12);
+    }
+
+    .tombol.bahaya:hover:not(:disabled) {
+      background: rgba(240, 138, 150, 0.2);
+      border-color: rgba(240, 138, 150, 0.7);
+    }
+
+    .tombol:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .tombol-blok {
+      width: 100%;
+    }
+
+    .aksi-kanan {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    /* Area hasil */
+    .hasil-kotak {
+      min-height: 84px;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(14, 42, 92, 0.38);
+      border: 1px dashed rgba(135, 198, 255, 0.28);
+      font-size: 14px;
+      color: var(--teks);
+      white-space: pre-wrap;
+    }
+
+    .hasil-kotak.kosong {
+      color: var(--teks-sekunder);
+    }
+
+    /* Banner peringatan keras Gerbang Hapus */
+    .banner-bahaya {
+      margin: 12px 0;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(240, 138, 150, 0.12);
+      border: 1px solid rgba(240, 138, 150, 0.38);
+      color: #f7c5cb;
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+
+    .tersembunyi {
+      display: none !important;
+    }
+
+    .pesan-status {
+      font-size: 13px;
+      color: var(--teks-sekunder);
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wadah">
+    <!-- Header utama dengan status dan segmented control empat tab -->
+    <header class="kaca">
+      <div class="baris">
+        <h1>
+          <span class="titik-glow" aria-hidden="true"></span>
+          <span>Agentic AI Studio</span>
+        </h1>
+        <div class="kelompok-pill">
+          <span id="header-status-pill" class="pill biru mono">Berjalan · Multi agent</span>
+          <span id="header-offline-pill" class="pill bahaya tersembunyi" role="status">Offline</span>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Navigasi Agentic AI Studio">
+        <button class="tab-btn aktif" type="button" role="tab" aria-selected="true" data-tab="studio">Studio</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="departemen">6 Departemen</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="layanan">Layanan &amp; Heal</button>
+        <button class="tab-btn" type="button" role="tab" aria-selected="false" data-tab="gerbang">Gerbang Hapus</button>
+      </nav>
+    </header>
+
+    <main>
+      <!-- TAB 1: STUDIO -->
+      <section id="tab-studio" class="panel-tab tampil" role="tabpanel">
+        <div class="dua-kolom">
+          <!-- Kiri: Daftar agen -->
+          <div class="kaca" style="margin-bottom:0">
+            <div class="baris" style="margin-bottom:12px">
+              <h2>Daftar agen</h2>
+              <span class="pill pratinjau">Pratinjau visual</span>
+            </div>
+            <div id="daftar-agen" class="stack"></div>
+          </div>
+
+          <!-- Kanan: Log kerja (atas) dan Hasil (bawah) -->
+          <div class="stack">
+            <div class="kaca" style="margin-bottom:0">
+              <div class="baris">
+                <h2>Log kerja</h2>
+                <span id="total-durasi" class="keterangan mono">38.2 dtk</span>
+              </div>
+              <ul id="daftar-log-kerja" class="ritme"></ul>
+            </div>
+
+            <div class="kaca" style="margin-bottom:0">
+              <div class="baris">
+                <h2>Hasil</h2>
+                <button id="btn-salin-hasil" class="tombol" type="button">Salin hasil</button>
+              </div>
+              <div id="teks-hasil" class="hasil-kotak kosong"></div>
+              <div id="status-salin" class="keterangan" style="margin-top:6px"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bawah: Tujuan dan tombol kontrol -->
+        <section class="kaca" style="margin-top:16px">
+          <div class="baris" style="margin-bottom:8px">
+            <h2>Tujuan</h2>
+            <span class="pill pratinjau">Pratinjau visual · Simulasi lokal</span>
+          </div>
+          <label class="field-label" for="input-tujuan">Instruksi tugas untuk orkestrasi multi-agen</label>
+          <textarea id="input-tujuan" placeholder="Tulis tujuan utama di sini..."></textarea>
+          <div class="aksi-kanan">
+            <button id="btn-berhenti" class="tombol bahaya" type="button">Berhenti</button>
+            <button id="btn-bersihkan" class="tombol" type="button">Bersihkan</button>
+            <button id="btn-berjalan" class="tombol utama" type="button">Berjalan</button>
+          </div>
+        </section>
+      </section>
+
+      <!-- TAB 2: 6 DEPARTEMEN -->
+      <section id="tab-departemen" class="panel-tab" role="tabpanel">
+        <div class="dept-layout">
+          <section class="kaca" style="margin-bottom:0">
+            <div class="baris" style="margin-bottom:12px">
+              <div>
+                <h2>6 Departemen Mandiri AAZ v2</h2>
+                <p style="margin:2px 0 0">Alur flowchart terhubung paralel &amp; sinkron bersama agen Studio.</p>
+              </div>
+              <span id="badge-flowchart-dept" class="pill peringatan mono">Flowchart · Tab A9+ 5G</span>
+            </div>
+            <div id="grid-departemen" class="flowchart-wrap"></div>
+          </section>
+
+          <aside class="kaca" style="margin-bottom:0">
+            <div class="baris" style="margin-bottom:10px">
+              <div>
+                <h2 style="display:flex;align-items:center;gap:8px">
+                  <span id="dot-log-prog" class="titik-aktivitas"></span>
+                  <span>Log Pemrograman Berjalan</span>
+                </h2>
+                <div id="sub-log-prog" class="keterangan mono">BERJALAN · Sinkron langsung</div>
+              </div>
+              <button id="btn-segarkan-dept" class="tombol" type="button">Periksa</button>
+            </div>
+            <div class="prog-log-scroll">
+              <ul id="daftar-log-pemrograman" class="ritme" style="margin-top:0"></ul>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 3: LAYANAN & HEAL -->
+      <section id="tab-layanan" class="panel-tab" role="tabpanel">
+        <section class="kaca">
+          <div class="baris">
+            <div>
+              <h2>Kesehatan layanan &amp; pemulihan otomatis</h2>
+              <div class="keterangan mono">Alur: Health Monitor → Self Repair → Backup → Working Copy → Test → Commit/Rollback</div>
+            </div>
+            <button id="btn-periksa-ulang" class="tombol utama" type="button">Periksa ulang</button>
+          </div>
+        </section>
+
+        <section id="grid-layanan" class="grid-kartu" style="margin-bottom:16px"></section>
+
+        <section class="kaca">
+          <h2>Audit keamanan</h2>
+          <p class="keterangan">Pemeriksaan hanya memakai GET read-only. Isi respons, token, dan API key disamarkan serta tidak pernah ditampilkan.</p>
+          <ul id="daftar-audit" class="ritme"></ul>
+        </section>
+      </section>
+
+      <!-- TAB 4: GERBANG HAPUS -->
+      <section id="tab-gerbang" class="panel-tab" role="tabpanel">
+        <section class="kaca">
+          <h2>Gerbang Hapus</h2>
+          <div class="banner-bahaya">
+            Aturan keras: agen dilarang menghapus berkas, folder, atau data secara otomatis. Setiap usulan ditahan pada status PENDING_OWNER_APPROVAL hingga Owner menyetujui.
+          </div>
+
+          <form id="form-gerbang" class="kartu" style="margin-top:14px">
+            <h3 style="margin-bottom:10px">Ajukan permintaan penghapusan (simulasi)</h3>
+            <div class="stack">
+              <div>
+                <label class="field-label" for="input-jalur">Jalur berkas</label>
+                <input id="input-jalur" type="text" maxlength="200" required placeholder="Contoh: workspace/sementara.tmp">
+              </div>
+              <div>
+                <label class="field-label" for="input-alasan">Alasan</label>
+                <input id="input-alasan" type="text" maxlength="300" required placeholder="Alasan pengajuan penghapusan">
+              </div>
+              <button class="tombol utama tombol-blok" type="submit">Ajukan ke antrean persetujuan Owner</button>
+            </div>
+          </form>
+
+          <div id="daftar-gerbang" style="margin-top:16px"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* Pengaman penyamaran kredensial jika ada pola token di teks log lokal */
+      function samarkanRahasia(teks) {
+        return String(teks || "")
+          .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+          .replace(/freellmapi-[0-9a-f]+/gi, "[REDACTED]")
+          .replace(/sk-[A-Za-z0-9_-]{8,}/g, "[REDACTED]");
+      }
+
+      function waktuSekarang() {
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      }
+
+      /* State lokal di memori sementara (tanpa penyimpanan permanen atau basis data) */
+      const state = {
+        tabAktif: "studio",
+        modeBerjalan: true,
+        tujuan: "",
+        hasil: "",
+        agen: [
+          {
+            id: "perencana",
+            nama: "Perencana",
+            status: "selesai",
+            durasi: "21.9",
+            aktif: true,
+            deskripsi: "Memecah tujuan utama menjadi langkah kerja terstruktur maksimal lima langkah."
+          },
+          {
+            id: "peneliti",
+            nama: "Peneliti",
+            status: "bekerja",
+            durasi: "16.3",
+            aktif: true,
+            deskripsi: "Mengumpulkan fakta, konteks penting, dan sudut pandang relevan untuk tugas."
+          },
+          {
+            id: "penulis",
+            nama: "Penulis",
+            status: "siap",
+            durasi: "0.0",
+            aktif: true,
+            deskripsi: "Menyusun draf jawaban yang jelas, runtut, dan mudah dipahami."
+          },
+          {
+            id: "pengkritik",
+            nama: "Pengkritik",
+            status: "siap",
+            durasi: "0.0",
+            aktif: true,
+            deskripsi: "Memeriksa akurasi, kelengkapan, dan potensi kelemahan lalu menyempurnakan hasil."
+          }
+        ],
+        logKerja: [
+          {
+            waktu: "16:30:20",
+            agen: "perencana",
+            pesan: "Menyusun rencana maksimal 5 langkah (4 agen aktif)..."
+          },
+          {
+            waktu: "16:30:42",
+            agen: "perencana",
+            pesan: "Rencana siap: 5 langkah akan dijalankan berurutan."
+          },
+          {
+            waktu: "16:30:42",
+            agen: "peneliti",
+            pesan: "Menjalankan langkah 1/5: periksa status proses dan port secara read-only."
+          }
+        ],
+        departemen: [
+          {
+            id: "planning",
+            nama: "Planning & Strategy",
+            pemetaan: "Perencana / Planner",
+            status: "SELESAI",
+            tugas: "Memecah tujuan utama menjadi 5 langkah orkestrasi berurutan"
+          },
+          {
+            id: "research",
+            nama: "Research & Intelligence",
+            pemetaan: "Peneliti / Researcher",
+            status: "BEKERJA",
+            tugas: "Menjalankan agen Peneliti · langkah 1/5 read-only"
+          },
+          {
+            id: "development",
+            nama: "Development & Engineering",
+            pemetaan: "Penulis / Coder & Builder",
+            status: "SIAP",
+            tugas: "Menunggu konteks hasil dari Research & Intelligence"
+          },
+          {
+            id: "operations",
+            nama: "Operations & Infrastructure",
+            pemetaan: "Watchdog / Self-Heal & Bridge",
+            status: "PEMULIHAN",
+            tugas: "Memantau endpoint FreeLLMAPI & Control Server di Termux"
+          },
+          {
+            id: "business",
+            nama: "Business & Finance",
+            pemetaan: "Router Kuota & Efisiensi Model",
+            status: "SIAP",
+            tugas: "Memilih rute model paling efisien (auto)"
+          },
+          {
+            id: "quality",
+            nama: "Quality & Governance",
+            pemetaan: "Pengkritik / Reviewer & Gerbang Hapus",
+            status: "SIAP",
+            tugas: "Menjaga audit [REDACTED] & Gerbang Hapus Owner"
+          }
+        ],
+        layanan: [
+          {
+            nama: "FreeLLMAPI",
+            url: "http://127.0.0.1:3001/v1/models",
+            status: "MEMERIKSA",
+            latensiMs: null
+          },
+          {
+            nama: "Control Server AAZ v2",
+            url: "http://127.0.0.1:3002/v2/health",
+            status: "MEMERIKSA",
+            latensiMs: null
+          },
+          {
+            nama: "llama.cpp Fallback",
+            url: "http://127.0.0.1:8080/v1/models",
+            status: "MEMERIKSA",
+            latensiMs: null
+          }
+        ],
+        audit: [
+          {
+            waktu: "16:30:58",
+            aksi: "AUTO_HEAL_TRIGGERED → RECORDED",
+            pesan: "Control Server belum aktif. Jalankan python3 -m self_management.control_server di Termux."
+          },
+          {
+            waktu: "16:30:34",
+            aksi: "AUTO_HEAL_TRIGGERED → RECORDED",
+            pesan: "Control Server belum aktif. Jalankan python3 -m self_management.control_server di Termux."
+          },
+          {
+            waktu: "16:30:10",
+            aksi: "AUTO_HEAL_TRIGGERED → RECORDED",
+            pesan: "Control Server belum aktif. Jalankan python3 -m self_management.control_server di Termux."
+          }
+        ],
+        antreanHapus: []
+      };
+
+      /* Helper DOM aman untuk mencegah injeksi HTML */
+      function buatEl(tag, className, textContent) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (textContent !== undefined) el.textContent = textContent;
+        return el;
+      }
+
+      /* Render Tab 1: Studio */
+      function renderStudio() {
+        const wadahAgen = document.getElementById("daftar-agen");
+        wadahAgen.replaceChildren();
+
+        state.agen.forEach((ag) => {
+          const kartu = buatEl("div", "kartu" + (ag.status === "bekerja" ? " aktif" : ""));
+
+          const barisAtas = buatEl("div", "baris");
+          const judulAgen = buatEl("div", "kelompok-pill");
+          if (ag.status === "bekerja") {
+            judulAgen.appendChild(buatEl("span", "titik-aktivitas"));
+          }
+          judulAgen.appendChild(buatEl("h3", "", ag.nama));
+          barisAtas.appendChild(judulAgen);
+          barisAtas.appendChild(buatEl("span", "mono", `${ag.durasi} dtk`));
+          kartu.appendChild(barisAtas);
+
+          kartu.appendChild(buatEl("div", "keterangan", `Status: ${ag.status}`));
+          kartu.appendChild(buatEl("p", "", ag.deskripsi));
+
+          const labelCek = buatEl("label", "cek-baris");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = ag.aktif;
+          cb.addEventListener("change", () => {
+            ag.aktif = cb.checked;
+            renderHeaderStatus();
+          });
+          labelCek.appendChild(cb);
+          labelCek.appendChild(document.createTextNode("Aktif"));
+          kartu.appendChild(labelCek);
+
+          wadahAgen.appendChild(kartu);
+        });
+
+        const wadahLog = document.getElementById("daftar-log-kerja");
+        wadahLog.replaceChildren();
+        state.logKerja.forEach((item) => {
+          const li = document.createElement("li");
+          const meta = buatEl("div", "log-meta mono");
+          meta.appendChild(document.createTextNode(`${item.waktu} `));
+          meta.appendChild(buatEl("span", "log-agen", `${item.agen}:`));
+          li.appendChild(meta);
+          li.appendChild(buatEl("div", "log-pesan", samarkanRahasia(item.pesan)));
+          wadahLog.appendChild(li);
+        });
+
+        const total = state.agen.reduce((acc, a) => acc + parseFloat(a.durasi || "0"), 0);
+        document.getElementById("total-durasi").textContent = `${total.toFixed(1)} dtk`;
+
+        const kotakHasil = document.getElementById("teks-hasil");
+        if (state.hasil.trim()) {
+          kotakHasil.textContent = samarkanRahasia(state.hasil);
+          kotakHasil.classList.remove("kosong");
+        } else {
+          kotakHasil.textContent = "";
+          kotakHasil.classList.add("kosong");
+        }
+      }
+
+      function buatSvgPanahKanan(aktif) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 34 24");
+        svg.setAttribute("width", "34");
+        svg.setAttribute("height", "24");
+        const warna = aktif ? "#facc15" : "rgba(179,217,255,0.65)";
+
+        const line = document.createElementNS(ns, "line");
+        line.setAttribute("x1", "2");
+        line.setAttribute("y1", "12");
+        line.setAttribute("x2", "24");
+        line.setAttribute("y2", "12");
+        line.setAttribute("stroke", warna);
+        line.setAttribute("stroke-width", aktif ? "2.4" : "1.8");
+        line.setAttribute("stroke-linecap", "round");
+        svg.appendChild(line);
+
+        const poly = document.createElementNS(ns, "polygon");
+        poly.setAttribute("points", "23,7 32,12 23,17");
+        poly.setAttribute("fill", warna);
+        svg.appendChild(poly);
+
+        if (aktif) {
+          const dot = document.createElementNS(ns, "circle");
+          dot.setAttribute("cx", "14");
+          dot.setAttribute("cy", "12");
+          dot.setAttribute("r", "3.2");
+          dot.setAttribute("fill", "#fde047");
+          svg.appendChild(dot);
+        }
+        return svg;
+      }
+
+      function buatSvgPanahSiku(aktif) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 400 30");
+        svg.setAttribute("width", "100%");
+        svg.setAttribute("height", "30");
+        svg.setAttribute("preserveAspectRatio", "none");
+        const warna = aktif ? "#facc15" : "rgba(179,217,255,0.58)";
+
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", "M 308 0 L 308 14 L 92 14 L 92 23");
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", warna);
+        path.setAttribute("stroke-width", aktif ? "2.4" : "1.8");
+        path.setAttribute("stroke-linejoin", "round");
+        path.setAttribute("vector-effect", "non-scaling-stroke");
+        svg.appendChild(path);
+
+        const poly = document.createElementNS(ns, "polygon");
+        poly.setAttribute("points", "86,21 92,29 98,21");
+        poly.setAttribute("fill", warna);
+        svg.appendChild(poly);
+
+        if (aktif) {
+          const dot = document.createElementNS(ns, "circle");
+          dot.setAttribute("cx", "200");
+          dot.setAttribute("cy", "14");
+          dot.setAttribute("r", "4");
+          dot.setAttribute("fill", "#fde047");
+          svg.appendChild(dot);
+        }
+        return svg;
+      }
+
+      function buatSvgPanahBawah(aktif) {
+        const ns = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("viewBox", "0 0 24 26");
+        svg.setAttribute("width", "24");
+        svg.setAttribute("height", "26");
+        const warna = aktif ? "#facc15" : "rgba(179,217,255,0.65)";
+
+        const line = document.createElementNS(ns, "line");
+        line.setAttribute("x1", "12");
+        line.setAttribute("y1", "0");
+        line.setAttribute("x2", "12");
+        line.setAttribute("y2", "18");
+        line.setAttribute("stroke", warna);
+        line.setAttribute("stroke-width", aktif ? "2.4" : "1.8");
+        svg.appendChild(line);
+
+        const poly = document.createElementNS(ns, "polygon");
+        poly.setAttribute("points", "7,17 12,25 17,17");
+        poly.setAttribute("fill", warna);
+        svg.appendChild(poly);
+
+        if (aktif) {
+          const dot = document.createElementNS(ns, "circle");
+          dot.setAttribute("cx", "12");
+          dot.setAttribute("cy", "10");
+          dot.setAttribute("r", "3");
+          dot.setAttribute("fill", "#fde047");
+          svg.appendChild(dot);
+        }
+        return svg;
+      }
+
+      function buatKartuDepartemen(dept, nomorUrut, kelasStatus) {
+        const sorot = dept.status === "BEKERJA" || dept.status === "PEMULIHAN";
+        const kartu = buatEl("div", "kartu" + (sorot ? " aktif" : ""));
+
+        const baris = buatEl("div", "baris");
+        const judulDept = buatEl("div", "kelompok-pill");
+        judulDept.appendChild(buatEl("span", "node-badge mono" + (sorot ? " aktif" : ""), String(nomorUrut).padStart(2, "0")));
+        judulDept.appendChild(buatEl("h3", "", dept.nama));
+        baris.appendChild(judulDept);
+        baris.appendChild(buatEl("span", `pill ${kelasStatus[dept.status] || ""}`, dept.status));
+        kartu.appendChild(baris);
+
+        kartu.appendChild(buatEl("p", "", `Agen: ${dept.pemetaan}`));
+        if (dept.tugas) {
+          kartu.appendChild(buatEl("div", "keterangan", `Aktif: ${samarkanRahasia(dept.tugas)}`));
+        }
+        return kartu;
+      }
+
+      /* Render Tab 2: 6 Departemen (Flowchart + Log Pemrograman Berjalan di samping kotak) */
+      function renderDepartemen() {
+        const grid = document.getElementById("grid-departemen");
+        grid.replaceChildren();
+
+        const kelasStatus = {
+          BEKERJA: "biru",
+          SELESAI: "sukses",
+          PEMULIHAN: "peringatan",
+          SIAP: ""
+        };
+
+        for (let i = 0; i < state.departemen.length; i += 2) {
+          const kiri = state.departemen[i];
+          const kanan = state.departemen[i + 1];
+          const barisFlow = buatEl("div", "flowchart-baris");
+
+          const sorotKiri = kiri && (kiri.status === "BEKERJA" || kiri.status === "PEMULIHAN");
+          const sorotKanan = kanan && (kanan.status === "BEKERJA" || kanan.status === "PEMULIHAN");
+
+          barisFlow.appendChild(buatKartuDepartemen(kiri, i + 1, kelasStatus));
+
+          if (kanan) {
+            const connH = buatEl("div", "flow-conn-h");
+            connH.appendChild(buatSvgPanahKanan(sorotKiri || sorotKanan));
+            barisFlow.appendChild(connH);
+
+            const connV = buatEl("div", "flow-conn-v");
+            connV.appendChild(buatSvgPanahBawah(sorotKiri || sorotKanan));
+            barisFlow.appendChild(connV);
+
+            barisFlow.appendChild(buatKartuDepartemen(kanan, i + 2, kelasStatus));
+          }
+
+          grid.appendChild(barisFlow);
+
+          if (i + 2 < state.departemen.length) {
+            const berikut = state.departemen[i + 2];
+            const sorotBerikut = berikut && (berikut.status === "BEKERJA" || berikut.status === "PEMULIHAN");
+            const connSiku = buatEl("div", "flow-conn-siku");
+            connSiku.appendChild(buatSvgPanahSiku(sorotKanan || sorotBerikut));
+            grid.appendChild(connSiku);
+
+            const connVBawah = buatEl("div", "flow-conn-v");
+            connVBawah.appendChild(buatSvgPanahBawah(sorotKanan || sorotBerikut));
+            grid.appendChild(connVBawah);
+          }
+        }
+
+        renderLogPemrograman();
+      }
+
+      function renderLogPemrograman() {
+        const wadah = document.getElementById("daftar-log-pemrograman");
+        if (!wadah) return;
+        wadah.replaceChildren();
+
+        const total = state.agen.reduce((acc, a) => acc + parseFloat(a.durasi || "0"), 0);
+        const sub = document.getElementById("sub-log-prog");
+        const dot = document.getElementById("dot-log-prog");
+        if (sub) {
+          sub.textContent = `${state.modeBerjalan ? "BERJALAN" : "SIAGA"} · ${total.toFixed(1)} dtk · Tab A9+ 5G`;
+        }
+        if (dot) {
+          dot.style.opacity = state.modeBerjalan ? "1" : "0.55";
+        }
+
+        const entriLog = [];
+        const sehat = state.layanan.filter((s) => s.status === "AKTIF").length;
+        entriLog.push({
+          waktu: state.modeBerjalan ? "LIVE" : "SIAGA",
+          tahap: "ROUTER · auto",
+          pesan: `Pipeline 6 Departemen AAZ v2 | Layanan sehat: ${sehat}/${state.layanan.length}`
+        });
+
+        state.departemen.forEach((d, idx) => {
+          if (d.status === "BEKERJA" || d.status === "PEMULIHAN") {
+            entriLog.push({
+              waktu: `NODE ${String(idx + 1).padStart(2, "0")}`,
+              tahap: `${d.nama} · ${d.status}`,
+              pesan: d.tugas || d.pemetaan
+            });
+          }
+        });
+
+        state.logKerja.forEach((item) => {
+          entriLog.push({
+            waktu: item.waktu,
+            tahap: `STUDIO · ${item.agen}`,
+            pesan: item.pesan
+          });
+        });
+
+        state.audit.slice(0, 3).forEach((a) => {
+          entriLog.push({
+            waktu: a.waktu,
+            tahap: `AUDIT · ${a.aksi}`,
+            pesan: a.pesan
+          });
+        });
+
+        entriLog.forEach((item) => {
+          const li = document.createElement("li");
+          const meta = buatEl("div", "log-meta mono");
+          meta.appendChild(document.createTextNode(`${item.waktu} · `));
+          meta.appendChild(buatEl("span", "log-agen", item.tahap));
+          li.appendChild(meta);
+          li.appendChild(buatEl("div", "log-pesan mono", samarkanRahasia(item.pesan)));
+          wadah.appendChild(li);
+        });
+      }
+
+      /* Render Tab 3: Layanan & Heal */
+      function renderLayanan() {
+        const grid = document.getElementById("grid-layanan");
+        grid.replaceChildren();
+
+        let adaGagal = false;
+        state.layanan.forEach((srv) => {
+          const kartu = buatEl("div", "kartu");
+          const baris = buatEl("div", "baris");
+          baris.appendChild(buatEl("h3", "", srv.nama));
+
+          let kelasBadge = "";
+          if (srv.status === "AKTIF") {
+            kelasBadge = "sukses";
+          } else if (srv.status === "TERGANGGU") {
+            kelasBadge = "peringatan";
+            adaGagal = true;
+          } else if (srv.status === "OFFLINE") {
+            kelasBadge = "bahaya";
+            adaGagal = true;
+          }
+
+          baris.appendChild(buatEl("span", `pill ${kelasBadge}`, srv.status));
+          kartu.appendChild(baris);
+
+          const urlEl = buatEl("div", "keterangan mono", srv.url);
+          urlEl.style.margin = "8px 0 4px";
+          urlEl.style.wordBreak = "break-all";
+          kartu.appendChild(urlEl);
+
+          const infoLatensi = srv.latensiMs !== null
+            ? `Latensi: ${srv.latensiMs} ms`
+            : (srv.status === "MEMERIKSA" ? "Memeriksa status..." : "Tidak dapat dihubungi");
+          kartu.appendChild(buatEl("div", "keterangan mono", infoLatensi));
+
+          grid.appendChild(kartu);
+        });
+
+        /* Tampilkan pill merah Offline di header bila pemeriksaan layanan gagal */
+        const offlinePill = document.getElementById("header-offline-pill");
+        if (adaGagal) {
+          offlinePill.classList.remove("tersembunyi");
+        } else {
+          offlinePill.classList.add("tersembunyi");
+        }
+
+        const wadahAudit = document.getElementById("daftar-audit");
+        wadahAudit.replaceChildren();
+        state.audit.forEach((entri) => {
+          const li = document.createElement("li");
+          li.appendChild(buatEl("div", "log-meta mono", `${entri.waktu} · sqlite_gate · ${entri.aksi}`));
+          li.appendChild(buatEl("div", "log-pesan", samarkanRahasia(entri.pesan)));
+          wadahAudit.appendChild(li);
+        });
+      }
+
+      /* Render Tab 4: Gerbang Hapus */
+      function renderGerbang() {
+        const wadah = document.getElementById("daftar-gerbang");
+        wadah.replaceChildren();
+
+        if (state.antreanHapus.length === 0) {
+          wadah.appendChild(
+            buatEl("p", "keterangan", "Tidak ada permintaan penghapusan yang menunggu persetujuan Owner.")
+          );
+          return;
+        }
+
+        const daftar = buatEl("div", "stack");
+        [...state.antreanHapus].reverse().forEach((item) => {
+          const kartu = buatEl("div", "kartu");
+          const baris = buatEl("div", "baris");
+          baris.appendChild(buatEl("span", "mono", item.jalur));
+          baris.appendChild(buatEl("span", "pill peringatan mono", item.status));
+          kartu.appendChild(baris);
+
+          const alasanEl = buatEl("div", "", item.alasan);
+          alasanEl.style.marginTop = "8px";
+          alasanEl.style.fontSize = "14px";
+          kartu.appendChild(alasanEl);
+
+          const catatanEl = buatEl("div", "keterangan mono", `${item.waktu} · tidak dihapus, menunggu Owner`);
+          catatanEl.style.marginTop = "6px";
+          kartu.appendChild(catatanEl);
+
+          daftar.appendChild(kartu);
+        });
+
+        wadah.appendChild(daftar);
+      }
+
+      function renderHeaderStatus() {
+        const jumlahAktif = state.agen.filter((a) => a.aktif).length;
+        const statusPill = document.getElementById("header-status-pill");
+        if (state.modeBerjalan) {
+          statusPill.textContent = jumlahAktif > 1 ? "Berjalan · Multi agent" : "Berjalan · Agen tunggal";
+          statusPill.className = "pill biru mono";
+        } else {
+          statusPill.textContent = "Siap · Multi agent";
+          statusPill.className = "pill mono";
+        }
+      }
+
+      /* Pemeriksaan endpoint read-only: hanya membaca status & latensi, tidak menyentuh isi respons */
+      async function periksaSatuLayanan(srv) {
+        const t0 = performance.now();
+        const pengontrol = new AbortController();
+        const timer = setTimeout(() => pengontrol.abort(), 1500);
+        try {
+          const resp = await fetch(srv.url, {
+            method: "GET",
+            mode: "cors",
+            cache: "no-store",
+            signal: pengontrol.signal
+          });
+          const latensi = Math.max(1, Math.round(performance.now() - t0));
+          srv.latensiMs = latensi;
+          srv.status = resp.ok ? "AKTIF" : "TERGANGGU";
+        } catch (_err) {
+          srv.latensiMs = null;
+          srv.status = "OFFLINE";
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      async function periksaSemuaLayanan() {
+        state.layanan.forEach((s) => {
+          s.status = "MEMERIKSA";
+        });
+        renderLayanan();
+
+        await Promise.all(state.layanan.map(periksaSatuLayanan));
+
+        const adaOffline = state.layanan.some((s) => s.status !== "AKTIF");
+        if (adaOffline) {
+          state.audit.unshift({
+            waktu: waktuSekarang(),
+            aksi: "AUTO_HEAL_TRIGGERED → RECORDED",
+            pesan: "Pemeriksaan layanan mendeteksi endpoint belum aktif. Catatan tersimpan tanpa kredensial."
+          });
+          if (state.audit.length > 10) state.audit.length = 10;
+        }
+        renderLayanan();
+        renderLogPemrograman();
+      }
+
+      /* Navigasi tab */
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.tab;
+          state.tabAktif = target;
+
+          document.querySelectorAll(".tab-btn").forEach((b) => {
+            const aktif = b.dataset.tab === target;
+            b.classList.toggle("aktif", aktif);
+            b.setAttribute("aria-selected", aktif ? "true" : "false");
+          });
+
+          document.querySelectorAll(".panel-tab").forEach((panel) => {
+            panel.classList.toggle("tampil", panel.id === `tab-${target}`);
+          });
+        });
+      });
+
+      /* Aksi tombol simulasi di tab Studio */
+      const inputTujuan = document.getElementById("input-tujuan");
+      inputTujuan.addEventListener("input", () => {
+        state.tujuan = inputTujuan.value;
+      });
+
+      document.getElementById("btn-berjalan").addEventListener("click", () => {
+        const tujuanBersih = (inputTujuan.value || "").trim() || "Pemeriksaan kesiapan node & sinkronisasi 6 departemen";
+        const w = waktuSekarang();
+        state.modeBerjalan = true;
+        state.agen[0].status = "selesai";
+        state.agen[1].status = "bekerja";
+        state.agen[2].status = "siap";
+        state.agen[3].status = "siap";
+        state.departemen[0].status = "SELESAI";
+        state.departemen[1].status = "BEKERJA";
+        state.departemen[1].tugas = `Memproses tujuan: ${tujuanBersih}`;
+
+        state.logKerja.push({
+          waktu: w,
+          agen: "peneliti",
+          pesan: `Simulasi (Pratinjau visual): memproses tujuan "${samarkanRahasia(tujuanBersih)}".`
+        });
+        state.hasil = `Ringkasan pratinjau untuk tujuan:\n${tujuanBersih}\n\nStatus agen aktif: ${state.agen.filter((a) => a.aktif).map((a) => a.nama).join(", ") || "tidak ada"}.`;
+
+        renderHeaderStatus();
+        renderStudio();
+        renderDepartemen();
+      });
+
+      document.getElementById("btn-berhenti").addEventListener("click", () => {
+        state.modeBerjalan = false;
+        state.agen.forEach((a) => {
+          if (a.status === "bekerja") a.status = "siap";
+        });
+        state.departemen.forEach((d) => {
+          if (d.status === "BEKERJA") d.status = "SIAP";
+        });
+        state.logKerja.push({
+          waktu: waktuSekarang(),
+          agen: "sistem",
+          pesan: "Simulasi dihentikan oleh pengguna (Pratinjau visual)."
+        });
+        renderHeaderStatus();
+        renderStudio();
+        renderDepartemen();
+      });
+
+      document.getElementById("btn-bersihkan").addEventListener("click", () => {
+        state.modeBerjalan = false;
+        state.tujuan = "";
+        state.hasil = "";
+        inputTujuan.value = "";
+        state.logKerja = [];
+        state.agen.forEach((a) => {
+          a.status = "siap";
+          a.durasi = "0.0";
+        });
+        state.departemen.forEach((d) => {
+          if (d.id !== "operations") d.status = "SIAP";
+        });
+        document.getElementById("status-salin").textContent = "";
+        renderHeaderStatus();
+        renderStudio();
+        renderDepartemen();
+      });
+
+      document.getElementById("btn-salin-hasil").addEventListener("click", async () => {
+        const statusSalin = document.getElementById("status-salin");
+        const isi = samarkanRahasia(state.hasil).trim();
+        if (!isi) {
+          statusSalin.textContent = "Belum ada hasil untuk disalin.";
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(isi);
+          statusSalin.textContent = "Hasil tersalin ke papan klip.";
+        } catch (_e) {
+          statusSalin.textContent = "Gagal menyalin otomatis dari browser.";
+        }
+      });
+
+      document.getElementById("btn-periksa-ulang").addEventListener("click", periksaSemuaLayanan);
+      const btnSegarkanDept = document.getElementById("btn-segarkan-dept");
+      if (btnSegarkanDept) {
+        btnSegarkanDept.addEventListener("click", periksaSemuaLayanan);
+      }
+
+      /* Form simulasi Gerbang Hapus: hanya simpan ke antrean lokal tanpa penghapusan nyata */
+      document.getElementById("form-gerbang").addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const inputJalur = document.getElementById("input-jalur");
+        const inputAlasan = document.getElementById("input-alasan");
+        const jalur = inputJalur.value.trim();
+        const alasan = inputAlasan.value.trim();
+        if (!jalur || !alasan) return;
+
+        state.antreanHapus.push({
+          jalur: samarkanRahasia(jalur),
+          alasan: samarkanRahasia(alasan),
+          status: "PENDING_OWNER_APPROVAL",
+          waktu: waktuSekarang()
+        });
+
+        inputJalur.value = "";
+        inputAlasan.value = "";
+        renderGerbang();
+      });
+
+      /* Inisialisasi awal seluruh tampilan */
+      renderHeaderStatus();
+      renderStudio();
+      renderDepartemen();
+      renderGerbang();
+      periksaSemuaLayanan();
+    })();
+  </script>
+</body>
+</html>

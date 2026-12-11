@@ -48,6 +48,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -74,6 +76,7 @@ import kotlinx.coroutines.isActive
 import org.agenticai.zero.ui.theme.AazGuidedBridgeTheme
 import org.agenticai.zero.ui.theme.StudioBgBlack
 import org.agenticai.zero.ui.theme.StudioBlueBright
+import org.agenticai.zero.ui.theme.StudioBlueGlow
 import org.agenticai.zero.ui.theme.StudioBlueMain
 import org.agenticai.zero.ui.theme.StudioDangerBg
 import org.agenticai.zero.ui.theme.StudioDangerBorder
@@ -179,8 +182,21 @@ fun AgenticStudioScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(StudioBgBlack)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0A2146), StudioBgBlack, Color(0xFF081B38))
+                )
+            )
             .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(StudioBlueGlow, Color.Transparent),
+                        center = Offset(size.width * 0.25f, 0f),
+                        radius = size.maxDimension * 0.65f
+                    ),
+                    center = Offset(size.width * 0.25f, 0f),
+                    radius = size.maxDimension * 0.65f
+                )
                 val step = 40.dp.toPx()
                 val lineStroke = 1.dp.toPx()
                 var x = 0f
@@ -227,8 +243,9 @@ fun AgenticStudioScreen(
             when (state.activeTab) {
                 StudioTab.DEPARTMENTS -> {
                     DepartmentsOverviewPanel(
-                        departments = state.departments,
+                        state = state,
                         isWide = metrics.isWide,
+                        onProbeAndHeal = onProbeAndHeal,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -385,9 +402,9 @@ private fun StudioGoalBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -414,9 +431,9 @@ private fun StudioGoalBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 68.dp, max = 140.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(StudioPanelElevated)
-                .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
                 .onPreviewKeyEvent { keyEvent ->
                     if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Enter) {

@@ -16,6 +16,8 @@
     <string name="section_result">Hasil</string>
     <string name="section_goal">Tujuan</string>
     <string name="section_departments">6 Departemen Mandiri AAZ v2</string>
+    <string name="section_departments_flowchart_badge">Flowchart · Tab A9+ 5G</string>
+    <string name="section_programming_log">Log Pemrograman Berjalan</string>
     <string name="section_services">Kesehatan Layanan &amp; Pemulihan Otomatis</string>
     <string name="section_delete_gate">Gerbang Persetujuan Penghapusan (Wajib Izin Owner)</string>
     <string name="section_redacted_audit">Audit Keamanan (Kredensial Tersamar [REDACTED])</string>

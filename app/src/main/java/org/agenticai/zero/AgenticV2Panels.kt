@@ -6,13 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,113 +40,6 @@ import org.agenticai.zero.ui.theme.StudioPanelElevated
 import org.agenticai.zero.ui.theme.StudioTextPrimary
 import org.agenticai.zero.ui.theme.StudioTextSecondary
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun DepartmentsOverviewPanel(
-    departments: List<DepartmentInfo>,
-    isWide: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
-            .padding(14.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = stringResource(R.string.section_departments),
-            color = StudioTextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = "Enam departemen bekerja paralel dan saling sinkron bersama agen Studio tanpa mengubah fondasi v1.",
-            color = StudioTextSecondary,
-            fontSize = 12.sp,
-            lineHeight = 17.sp
-        )
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            departments.forEach { dept ->
-                val isError = dept.lastError.isNotBlank() || dept.statusLabel.equals("gagal", ignoreCase = true)
-                val isWorking = dept.statusLabel.equals("bekerja", ignoreCase = true) ||
-                    dept.statusLabel.equals("pemulihan", ignoreCase = true)
-                Column(
-                    modifier = Modifier
-                        .then(
-                            if (isWide) Modifier.widthIn(min = 260.dp, max = 420.dp)
-                            else Modifier.fillMaxWidth()
-                        )
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(StudioPanelElevated)
-                        .border(
-                            1.dp,
-                            when {
-                                isError -> StudioDangerBorder
-                                isWorking -> StudioBlueBright
-                                else -> StudioPanelBorder
-                            },
-                            RoundedCornerShape(12.dp)
-                        )
-                        .padding(12.dp)
-                        .testTag("department_card_${dept.id}"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = dept.displayName,
-                            color = StudioTextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = dept.statusLabel.uppercase(),
-                            color = if (isError) StudioDangerSoft else StudioBlueBright,
-                            fontSize = 11.sp,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    Text(
-                        text = "Pemetaan Agen: ${dept.mappedAgents}",
-                        color = StudioTextSecondary,
-                        fontSize = 12.sp
-                    )
-                    if (dept.currentTask.isNotBlank()) {
-                        Text(
-                            text = "Tugas Aktif: ${SecretRedactor.redact(dept.currentTask)}",
-                            color = StudioTextPrimary,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
-                    if (dept.lastError.isNotBlank()) {
-                        Text(
-                            text = "Catatan Galat: ${SecretRedactor.redact(dept.lastError)}",
-                            color = StudioDangerSoft,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun ServicesAndAutoHealPanel(
     state: AgenticStudioUiState,
@@ -159,9 +49,9 @@ fun ServicesAndAutoHealPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(14.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -336,9 +226,9 @@ fun DeleteApprovalGatePanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
             .padding(14.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)

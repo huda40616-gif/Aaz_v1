@@ -135,6 +135,16 @@ class AndroidAppScaffoldTest(unittest.TestCase):
                     f"Ditemukan token API hardcoded pada {src.relative_to(REPO_ROOT)}",
                 )
 
+    def test_github_workflow_avoids_legacy_sdk_tools_and_deprecated_actions(self) -> None:
+        wf_path = REPO_ROOT / ".github/workflows/build-android-apk.yml"
+        if wf_path.is_file():
+            wf = wf_path.read_text(encoding="utf-8")
+            self.assertNotIn("android-actions/setup-android@v3", wf)
+            self.assertNotIn("actions/upload-artifact@v3", wf)
+            self.assertIn("actions/upload-artifact@v4", wf)
+            self.assertIn("platforms;android-35", wf)
+            self.assertIn("build-tools;36.0.0", wf)
+
 
 if __name__ == "__main__":
     unittest.main()

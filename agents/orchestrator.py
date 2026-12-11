@@ -30,6 +30,7 @@ from agents.planner import Planner, PlanError
 from agents.process_verifier import ProcessVerifier
 from agents.researcher import Researcher
 from agents.reviewer import Reviewer
+from agents.verifier import Verifier
 from memory.task_memory import MemoryError as MemoryValidationError
 from memory.task_memory import TaskMemory
 from providers.freellmapi import ProviderError
@@ -207,7 +208,7 @@ class MultiAgentOrchestrator:
         build: BuildImplementer | None = None,
         researcher: Researcher | None = None,
         reviewer: Reviewer | None = None,
-        verifier: Verifier | None = None,
+        verifier: Verifier | ProcessVerifier | None = None,
         memory: TaskMemory | None = None,
         audit: AuditLogger | None = None,
         config: OrchestratorConfig | None = None,

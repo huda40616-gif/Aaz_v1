@@ -291,17 +291,23 @@
       }
     }
 
-    /* Tata letak 6 Departemen (Flowchart kiri + Log Pemrograman Berjalan di samping kanan pada Tab A9+ 5G) */
-    .dept-layout {
+    /* Tata letak 6 Departemen: Flowchart di atas penuh, lalu Log Pemrograman & Log Bahasa Pemrograman di bawah kotak (Tab A9+ 5G) */
+    .dept-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .dept-logs-grid {
       display: grid;
       gap: 16px;
       grid-template-columns: minmax(0, 1fr);
-      align-items: start;
+      align-items: stretch;
     }
 
     @media (min-width: 680px) {
-      .dept-layout {
-        grid-template-columns: minmax(0, 1.38fr) minmax(260px, 1fr);
+      .dept-logs-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
@@ -319,8 +325,11 @@
     }
 
     @media (min-width: 680px) {
-      .flowchart-baris {
-        grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr);
+      .flowchart-baris.kol-2 {
+        grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr);
+      }
+      .flowchart-baris.kol-3 {
+        grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr) 28px minmax(0, 1fr);
       }
     }
 
@@ -334,14 +343,14 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      height: 26px;
+      height: 24px;
     }
 
     .flow-conn-siku {
       display: none;
       align-items: center;
       justify-content: center;
-      height: 30px;
+      height: 28px;
     }
 
     @media (min-width: 680px) {
@@ -379,7 +388,7 @@
     }
 
     .prog-log-scroll {
-      max-height: 460px;
+      max-height: 360px;
       overflow-y: auto;
       padding: 10px 12px;
       border-radius: 16px;
@@ -681,33 +690,51 @@
 
       <!-- TAB 2: 6 DEPARTEMEN -->
       <section id="tab-departemen" class="panel-tab" role="tabpanel">
-        <div class="dept-layout">
+        <div class="dept-stack">
           <section class="kaca" style="margin-bottom:0">
             <div class="baris" style="margin-bottom:12px">
               <div>
                 <h2>6 Departemen Mandiri AAZ v2</h2>
-                <p style="margin:2px 0 0">Alur flowchart terhubung paralel &amp; sinkron bersama agen Studio.</p>
+                <p style="margin:2px 0 0">Alur flowchart terhubung paralel &amp; sinkron bersama agen Studio; log eksekusi &amp; bahasa pemrograman berada di bawah kotak.</p>
               </div>
               <span id="badge-flowchart-dept" class="pill peringatan mono">Flowchart · Tab A9+ 5G</span>
             </div>
             <div id="grid-departemen" class="flowchart-wrap"></div>
           </section>
 
-          <aside class="kaca" style="margin-bottom:0">
-            <div class="baris" style="margin-bottom:10px">
-              <div>
-                <h2 style="display:flex;align-items:center;gap:8px">
-                  <span id="dot-log-prog" class="titik-aktivitas"></span>
-                  <span>Log Pemrograman Berjalan</span>
-                </h2>
-                <div id="sub-log-prog" class="keterangan mono">BERJALAN · Sinkron langsung</div>
+          <div class="dept-logs-grid">
+            <section class="kaca" style="margin-bottom:0">
+              <div class="baris" style="margin-bottom:10px">
+                <div>
+                  <h2 style="display:flex;align-items:center;gap:8px">
+                    <span id="dot-log-prog" class="titik-aktivitas"></span>
+                    <span>Log Pemrograman Berjalan</span>
+                  </h2>
+                  <div id="sub-log-prog" class="keterangan mono">BERJALAN · Sinkron langsung</div>
+                </div>
+                <button id="btn-segarkan-dept" class="tombol" type="button">Periksa</button>
               </div>
-              <button id="btn-segarkan-dept" class="tombol" type="button">Periksa</button>
-            </div>
-            <div class="prog-log-scroll">
-              <ul id="daftar-log-pemrograman" class="ritme" style="margin-top:0"></ul>
-            </div>
-          </aside>
+              <div class="prog-log-scroll">
+                <ul id="daftar-log-pemrograman" class="ritme" style="margin-top:0"></ul>
+              </div>
+            </section>
+
+            <section class="kaca" style="margin-bottom:0">
+              <div class="baris" style="margin-bottom:10px">
+                <div>
+                  <h2 style="display:flex;align-items:center;gap:8px">
+                    <span id="dot-log-bahasa" class="titik-aktivitas"></span>
+                    <span>Log Bahasa Pemrograman Berjalan</span>
+                  </h2>
+                  <div id="sub-log-bahasa" class="keterangan mono">JS · KOTLIN · PYTHON · SQL</div>
+                </div>
+                <span id="badge-bahasa-runtime" class="pill peringatan mono">0 runtime</span>
+              </div>
+              <div class="prog-log-scroll">
+                <ul id="daftar-log-bahasa" class="ritme" style="margin-top:0"></ul>
+              </div>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -1023,17 +1050,20 @@
         return svg;
       }
 
-      function buatSvgPanahSiku(aktif) {
+      function buatSvgPanahSiku(aktif, kolom) {
         const ns = "http://www.w3.org/2000/svg";
         const svg = document.createElementNS(ns, "svg");
-        svg.setAttribute("viewBox", "0 0 400 30");
+        svg.setAttribute("viewBox", "0 0 400 28");
         svg.setAttribute("width", "100%");
-        svg.setAttribute("height", "30");
+        svg.setAttribute("height", "28");
         svg.setAttribute("preserveAspectRatio", "none");
         const warna = aktif ? "#facc15" : "rgba(179,217,255,0.58)";
 
+        const xKanan = kolom >= 3 ? 336 : 308;
+        const xKiri = kolom >= 3 ? 64 : 92;
+
         const path = document.createElementNS(ns, "path");
-        path.setAttribute("d", "M 308 0 L 308 14 L 92 14 L 92 23");
+        path.setAttribute("d", `M ${xKanan} 0 L ${xKanan} 13 L ${xKiri} 13 L ${xKiri} 22`);
         path.setAttribute("fill", "none");
         path.setAttribute("stroke", warna);
         path.setAttribute("stroke-width", aktif ? "2.4" : "1.8");
@@ -1042,14 +1072,14 @@
         svg.appendChild(path);
 
         const poly = document.createElementNS(ns, "polygon");
-        poly.setAttribute("points", "86,21 92,29 98,21");
+        poly.setAttribute("points", `${xKiri - 6},20 ${xKiri},27 ${xKiri + 6},20`);
         poly.setAttribute("fill", warna);
         svg.appendChild(poly);
 
         if (aktif) {
           const dot = document.createElementNS(ns, "circle");
           dot.setAttribute("cx", "200");
-          dot.setAttribute("cy", "14");
+          dot.setAttribute("cy", "13");
           dot.setAttribute("r", "4");
           dot.setAttribute("fill", "#fde047");
           svg.appendChild(dot);
@@ -1109,7 +1139,7 @@
         return kartu;
       }
 
-      /* Render Tab 2: 6 Departemen (Flowchart + Log Pemrograman Berjalan di samping kotak) */
+      /* Render Tab 2: 6 Departemen (Flowchart di atas, Log Pemrograman & Log Bahasa Pemrograman di bawah kotak) */
       function renderDepartemen() {
         const grid = document.getElementById("grid-departemen");
         grid.replaceChildren();
@@ -1121,44 +1151,53 @@
           SIAP: ""
         };
 
-        for (let i = 0; i < state.departemen.length; i += 2) {
-          const kiri = state.departemen[i];
-          const kanan = state.departemen[i + 1];
-          const barisFlow = buatEl("div", "flowchart-baris");
+        const kolom = window.innerWidth >= 980 ? 3 : (window.innerWidth >= 680 ? 2 : 1);
 
-          const sorotKiri = kiri && (kiri.status === "BEKERJA" || kiri.status === "PEMULIHAN");
-          const sorotKanan = kanan && (kanan.status === "BEKERJA" || kanan.status === "PEMULIHAN");
+        if (kolom > 1) {
+          for (let i = 0; i < state.departemen.length; i += kolom) {
+            const barisItem = state.departemen.slice(i, i + kolom);
+            const barisFlow = buatEl("div", `flowchart-baris kol-${kolom}`);
 
-          barisFlow.appendChild(buatKartuDepartemen(kiri, i + 1, kelasStatus));
+            barisItem.forEach((dept, idx) => {
+              barisFlow.appendChild(buatKartuDepartemen(dept, i + idx + 1, kelasStatus));
+              if (idx < barisItem.length - 1) {
+                const berikut = barisItem[idx + 1];
+                const aktifKanan = (dept.status === "BEKERJA" || dept.status === "PEMULIHAN") ||
+                  (berikut.status === "BEKERJA" || berikut.status === "PEMULIHAN");
+                const connH = buatEl("div", "flow-conn-h");
+                connH.appendChild(buatSvgPanahKanan(aktifKanan));
+                barisFlow.appendChild(connH);
+              }
+            });
 
-          if (kanan) {
-            const connH = buatEl("div", "flow-conn-h");
-            connH.appendChild(buatSvgPanahKanan(sorotKiri || sorotKanan));
-            barisFlow.appendChild(connH);
+            grid.appendChild(barisFlow);
 
-            const connV = buatEl("div", "flow-conn-v");
-            connV.appendChild(buatSvgPanahBawah(sorotKiri || sorotKanan));
-            barisFlow.appendChild(connV);
-
-            barisFlow.appendChild(buatKartuDepartemen(kanan, i + 2, kelasStatus));
+            if (i + kolom < state.departemen.length) {
+              const akhirBaris = barisItem[barisItem.length - 1];
+              const awalBerikut = state.departemen[i + kolom];
+              const sorotSiku = (akhirBaris && (akhirBaris.status === "BEKERJA" || akhirBaris.status === "PEMULIHAN")) ||
+                (awalBerikut && (awalBerikut.status === "BEKERJA" || awalBerikut.status === "PEMULIHAN"));
+              const connSiku = buatEl("div", "flow-conn-siku");
+              connSiku.appendChild(buatSvgPanahSiku(sorotSiku, kolom));
+              grid.appendChild(connSiku);
+            }
           }
-
-          grid.appendChild(barisFlow);
-
-          if (i + 2 < state.departemen.length) {
-            const berikut = state.departemen[i + 2];
-            const sorotBerikut = berikut && (berikut.status === "BEKERJA" || berikut.status === "PEMULIHAN");
-            const connSiku = buatEl("div", "flow-conn-siku");
-            connSiku.appendChild(buatSvgPanahSiku(sorotKanan || sorotBerikut));
-            grid.appendChild(connSiku);
-
-            const connVBawah = buatEl("div", "flow-conn-v");
-            connVBawah.appendChild(buatSvgPanahBawah(sorotKanan || sorotBerikut));
-            grid.appendChild(connVBawah);
-          }
+        } else {
+          state.departemen.forEach((dept, idx) => {
+            grid.appendChild(buatKartuDepartemen(dept, idx + 1, kelasStatus));
+            if (idx < state.departemen.length - 1) {
+              const berikut = state.departemen[idx + 1];
+              const sorot = (dept.status === "BEKERJA" || dept.status === "PEMULIHAN") ||
+                (berikut.status === "BEKERJA" || berikut.status === "PEMULIHAN");
+              const connV = buatEl("div", "flow-conn-v");
+              connV.appendChild(buatSvgPanahBawah(sorot));
+              grid.appendChild(connV);
+            }
+          });
         }
 
         renderLogPemrograman();
+        renderLogBahasaPemrograman();
       }
 
       function renderLogPemrograman() {
@@ -1211,6 +1250,101 @@
         });
 
         entriLog.forEach((item) => {
+          const li = document.createElement("li");
+          const meta = buatEl("div", "log-meta mono");
+          meta.appendChild(document.createTextNode(`${item.waktu} · `));
+          meta.appendChild(buatEl("span", "log-agen", item.tahap));
+          li.appendChild(meta);
+          li.appendChild(buatEl("div", "log-pesan mono", samarkanRahasia(item.pesan)));
+          wadah.appendChild(li);
+        });
+      }
+
+      function deteksiBahasaRuntime(namaAgen) {
+        const lower = String(namaAgen || "").toLowerCase();
+        if (lower.includes("sqlite") || lower.includes("hapus") || lower.includes("audit")) return "SQL · SQLite3";
+        if (lower.includes("watchdog") || lower.includes("heal") || lower.includes("termux")) return "PYTHON · asyncio";
+        if (lower.includes("ndk") || lower.includes("arm64") || lower.includes("c++")) return "C++ / ARM64 · NDK";
+        if (lower.includes("router") || lower.includes("model")) return "JSON / HTTP · API";
+        return "JAVASCRIPT · ES6 DOM";
+      }
+
+      function renderLogBahasaPemrograman() {
+        const wadah = document.getElementById("daftar-log-bahasa");
+        if (!wadah) return;
+        wadah.replaceChildren();
+
+        const agenAktif = state.agen.find((a) => a.status === "bekerja");
+        const sehat = state.layanan.filter((s) => s.status === "AKTIF").length;
+        const controlAktif = state.layanan.some((s) => s.nama.includes("Control") && s.status === "AKTIF");
+
+        const entriBahasa = [
+          {
+            waktu: state.modeBerjalan ? "RUNNING" : "IDLE",
+            tahap: "JAVASCRIPT · ES6 DOM & Fetch",
+            pesan: state.modeBerjalan
+              ? `renderDepartemen() & orkestrasi UI aktif -> agen: ${agenAktif ? agenAktif.nama : "Router"} (${state.agen.filter((a) => a.aktif).length} aktif).`
+              : "DOM event loop siap (state di memori tanpa penyimpanan permanen)."
+          },
+          {
+            waktu: "APK v2",
+            tahap: "KOTLIN · Jetpack Compose & Coroutines",
+            pesan: "GuidedBridgeViewModel + AgenticOrchestrator (StateFlow & Material 3) siap sinkron."
+          },
+          {
+            waktu: controlAktif ? "ONLINE" : "TERMUX",
+            tahap: "PYTHON · asyncio & self_management",
+            pesan: controlAktif
+              ? "self_management.control_server aktif di 127.0.0.1:3002 (auto-heal loop)."
+              : "Watchdog siaga; jalankan python3 -m self_management.control_server di Termux."
+          },
+          {
+            waktu: `${state.antreanHapus.length} GATE`,
+            tahap: "SQL · SQLite3 (data/agentic_ai_zero.sqlite3)",
+            pesan: `delete_requests status='PENDING_OWNER_APPROVAL': ${state.antreanHapus.length} antrean | audit_log: ${state.audit.length} entri [REDACTED].`
+          },
+          {
+            waktu: "ARM64",
+            tahap: "C++ / ARM64 ASM · Android NDK",
+            pesan: "FastIntegrityBridge siap untuk hashing buffer & verifikasi integritas APK v2."
+          },
+          {
+            waktu: `${sehat}/${state.layanan.length} UP`,
+            tahap: "JSON / HTTP · Smart Router (auto)",
+            pesan: `Probe GET read-only: http://127.0.0.1:3001/v1/models & 127.0.0.1:8080/v1/models (${sehat} sehat).`
+          }
+        ];
+
+        state.departemen.filter((d) => d.status === "BEKERJA" || d.status === "PEMULIHAN").forEach((d) => {
+          let runtime = "KOTLIN · Coroutines";
+          if (d.id === "operations") runtime = "PYTHON · asyncio";
+          else if (d.id === "business") runtime = "JSON / HTTP · Router";
+          else if (d.id === "quality") runtime = "SQL · SQLite3";
+          entriBahasa.push({
+            waktu: "AKTIF",
+            tahap: `${runtime} (${d.nama})`,
+            pesan: d.tugas || d.pemetaan
+          });
+        });
+
+        state.logKerja.slice(-3).forEach((item) => {
+          entriBahasa.push({
+            waktu: item.waktu,
+            tahap: `${deteksiBahasaRuntime(item.agen)} · ${item.agen}`,
+            pesan: item.pesan
+          });
+        });
+
+        const sub = document.getElementById("sub-log-bahasa");
+        const badge = document.getElementById("badge-bahasa-runtime");
+        if (sub) {
+          sub.textContent = state.modeBerjalan
+            ? "JS · KOTLIN · PYTHON · SQL (BERJALAN)"
+            : "JS · KOTLIN · PYTHON · SQL · C++";
+        }
+        if (badge) badge.textContent = `${entriBahasa.length} runtime`;
+
+        entriBahasa.forEach((item) => {
           const li = document.createElement("li");
           const meta = buatEl("div", "log-meta mono");
           meta.appendChild(document.createTextNode(`${item.waktu} · `));
@@ -1366,7 +1500,10 @@
         }
         renderLayanan();
         renderLogPemrograman();
+        renderLogBahasaPemrograman();
       }
+
+      window.addEventListener("resize", renderDepartemen);
 
       /* Navigasi tab */
       document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1390,6 +1527,7 @@
       const inputTujuan = document.getElementById("input-tujuan");
       inputTujuan.addEventListener("input", () => {
         state.tujuan = inputTujuan.value;
+        renderLogBahasaPemrograman();
       });
 
       document.getElementById("btn-berjalan").addEventListener("click", () => {

@@ -26,8 +26,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
 import org.agenticai.zero.ui.theme.StudioBlueBright
 import org.agenticai.zero.ui.theme.StudioBlueMain
@@ -63,6 +64,15 @@ import org.agenticai.zero.ui.theme.StudioYellowAccent
 import org.agenticai.zero.ui.theme.StudioYellowGlow
 
 internal data class ProgrammingLogItem(
+    val id: String,
+    val timeLabel: String,
+    val stageTag: String,
+    val message: String,
+    val isActive: Boolean = false,
+    val isError: Boolean = false
+)
+
+internal data class RuntimeLangLogItem(
     val id: String,
     val timeLabel: String,
     val stageTag: String,
@@ -97,7 +107,7 @@ internal fun buildDepartmentProgrammingLogs(state: AgenticStudioUiState): List<P
         id = "runtime-env",
         timeLabel = if (state.isRunning) "LIVE" else "INIT",
         stageTag = "ROUTER · $activeModel",
-        message = "Pipeline AAZ v2 siap | Layanan sehat: $healthyCount/${state.services.size} | Integritas: ${if (FastIntegrityBridge.isNativeActive()) "ARM64 NDK" else "JVM SHA-256"}",
+        message = "Pipeline AAZ v2 | Layanan sehat: $healthyCount/${state.services.size} | Integritas: ${if (FastIntegrityBridge.isNativeActive()) "ARM64 NDK" else "JVM SHA-256"}",
         isActive = state.isRunning
     )
 
@@ -149,7 +159,7 @@ internal fun buildDepartmentProgrammingLogs(state: AgenticStudioUiState): List<P
         )
     }
 
-    state.auditLogs.take(5).forEach { audit ->
+    state.auditLogs.take(4).forEach { audit ->
         items += ProgrammingLogItem(
             id = "audit-${audit.id}",
             timeLabel = audit.ts,
@@ -158,6 +168,114 @@ internal fun buildDepartmentProgrammingLogs(state: AgenticStudioUiState): List<P
             isActive = false,
             isError = audit.outcome.contains("FAIL", ignoreCase = true) ||
                 audit.outcome.contains("BLOCK", ignoreCase = true)
+        )
+    }
+
+    return items
+}
+
+private fun detectRuntimeLanguageLabel(agentOrComponent: String): String {
+    val lower = agentOrComponent.lowercase(Locale.ROOT)
+    return when {
+        lower.contains("sqlite") || lower.contains("delete") || lower.contains("audit") -> "SQL · SQLite3"
+        lower.contains("watchdog") || lower.contains("heal") || lower.contains("control") || lower.contains("termux") -> "PYTHON · asyncio"
+        lower.contains("ndk") || lower.contains("arm64") || lower.contains("c++") -> "C++ / ARM64 · NDK"
+        lower.contains("model") || lower.contains("router") || lower.contains("proxy") -> "JSON / HTTP · API"
+        else -> "KOTLIN · Coroutines"
+    }
+}
+
+internal fun buildDepartmentRuntimeLanguageLogs(state: AgenticStudioUiState): List<RuntimeLangLogItem> {
+    val apiKey = state.providerConfig.apiKey
+    val items = mutableListOf<RuntimeLangLogItem>()
+
+    val workingAgent = state.agents.firstOrNull { it.status == AgentStatus.BEKERJA }
+    val activeModel = state.providerConfig.model.ifBlank { AiProviderConfig.DEFAULT_MODEL }
+    val redactedEndpoint = Endpoint.redact(state.providerConfig.endpoint, apiKey)
+    val nativeActive = FastIntegrityBridge.isNativeActive()
+
+    items += RuntimeLangLogItem(
+        id = "lang-kotlin",
+        timeLabel = if (state.isRunning) "RUNNING" else "IDLE",
+        stageTag = "KOTLIN · Coroutines & Compose",
+        message = if (state.isRunning) {
+            "AgenticOrchestrator.execute(mode=${state.mode.wireValue}) | Agen aktif: ${workingAgent?.name ?: "Router"} (${StudioDefaults.formatSecondsMs(state.totalElapsedMs)})"
+        } else {
+            "GuidedBridgeViewModel.uiState siap (${state.agents.count { it.active }}/${state.agents.size} agen aktif, mode=${state.mode.label})"
+        },
+        isActive = state.isRunning
+    )
+
+    items += RuntimeLangLogItem(
+        id = "lang-cpp-asm",
+        timeLabel = if (nativeActive) "NDK" else "JVM",
+        stageTag = if (nativeActive) "C++ / ARM64 ASM · NDK" else "KOTLIN / JVM · SHA-256",
+        message = if (nativeActive) {
+            "FastIntegrityBridge native ARM64 aktif untuk hashing buffer & verifikasi integritas cepat."
+        } else {
+            "FastIntegrityBridge memakai fallback JVM SHA-256 (C++ ARM64 NDK aktif pada perangkat ARM64)."
+        },
+        isActive = false
+    )
+
+    val opsDept = state.departments.firstOrNull { it.id == "operations" }
+    val opsWorking = opsDept != null && isDepartmentWorking(opsDept)
+    items += RuntimeLangLogItem(
+        id = "lang-python",
+        timeLabel = if (state.controlServerReachable) "ONLINE" else "TERMUX",
+        stageTag = "PYTHON · asyncio & self_management",
+        message = if (state.controlServerReachable) {
+            "self_management.control_server & Watchdog aktif di 127.0.0.1:3002 (auto-heal loop)."
+        } else {
+            "Watchdog Android aktif; jalankan python3 -m self_management.control_server di Termux untuk daemon penuh."
+        },
+        isActive = opsWorking || state.watchdogRunning
+    )
+
+    items += RuntimeLangLogItem(
+        id = "lang-sql",
+        timeLabel = "${state.pendingDeleteCount} GATE",
+        stageTag = "SQL · SQLite3 (ApprovalRepository)",
+        message = "SELECT delete_requests WHERE status='PENDING_OWNER_APPROVAL' -> ${state.pendingDeleteCount} antrean | audit_log: ${state.auditLogs.size} baris [REDACTED].",
+        isActive = state.pendingDeleteCount > 0
+    )
+
+    val healthyServices = state.services.count { it.healthy }
+    items += RuntimeLangLogItem(
+        id = "lang-http-json",
+        timeLabel = "$healthyServices/${state.services.size} UP",
+        stageTag = "JSON / HTTP · Smart Router ($activeModel)",
+        message = "POST $redactedEndpoint | Probe layanan lokal: $healthyServices dari ${state.services.size} sehat.",
+        isActive = state.isProbingServices
+    )
+
+    state.departments.filter { isDepartmentWorking(it) }.forEach { dept ->
+        val runtimeLang = when (dept.id) {
+            "operations" -> "PYTHON · asyncio"
+            "business" -> "JSON / HTTP · Router"
+            "quality" -> "SQL · SQLite3"
+            else -> "KOTLIN · Coroutines"
+        }
+        val detail = Endpoint.redact(dept.currentTask.ifBlank { dept.mappedAgents }, apiKey)
+        items += RuntimeLangLogItem(
+            id = "lang-dept-${dept.id}",
+            timeLabel = "AKTIF",
+            stageTag = "$runtimeLang (${dept.displayName})",
+            message = detail,
+            isActive = true
+        )
+    }
+
+    state.logs.takeLast(4).forEachIndexed { idx, entry ->
+        val langTag = detectRuntimeLanguageLabel(entry.agentLabel)
+        val isLatest = state.isRunning && idx == state.logs.takeLast(4).lastIndex && !entry.isError
+        items += RuntimeLangLogItem(
+            id = "lang-stream-${entry.id}",
+            timeLabel = entry.timeLabel,
+            stageTag = "$langTag · ${entry.agentLabel}",
+            message = Endpoint.redact(entry.message, apiKey),
+            isActive = isLatest,
+            isError = entry.isError
         )
     }
 
@@ -194,54 +312,76 @@ fun DepartmentsOverviewPanel(
     ) {
         buildDepartmentProgrammingLogs(state)
     }
+    val runtimeLangLogs = remember(
+        state.isRunning,
+        state.mode,
+        state.agents,
+        state.departments,
+        state.logs,
+        state.services,
+        state.auditLogs,
+        state.deleteApprovals,
+        state.controlServerReachable,
+        state.watchdogRunning,
+        state.isProbingServices,
+        state.totalElapsedMs,
+        state.providerConfig
+    ) {
+        buildDepartmentRuntimeLanguageLogs(state)
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // Optimasi Samsung Galaxy Tab A9+ 5G (800dp portrait & 1280dp landscape):
-        // panel Log Pemrograman selalu tampil berdampingan di samping kotak flowchart.
-        val sideBySide = isWide || maxWidth >= 680.dp
+        // Samsung Galaxy Tab A9+ 5G:
+        // - Kotak 6 Departemen terhubung seperti flowchart di bagian atas (3 kolom pada lanskap, 2 kolom pada potret).
+        // - Log Pemrograman Berjalan + Log Bahasa Pemrograman yang Sedang Dijalankan tampil di bawah kotak flowchart.
+        val flowchartColumns = when {
+            isWide || maxWidth >= 980.dp -> 3
+            maxWidth >= 660.dp -> 2
+            else -> 1
+        }
+        val logsSideBySide = isWide || maxWidth >= 680.dp
 
-        if (sideBySide) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                DepartmentsFlowchartPane(
-                    orderedDepartments = orderedDepartments,
-                    twoColumns = true,
-                    isRunning = state.isRunning,
-                    modifier = Modifier
-                        .weight(0.58f)
-                        .fillMaxHeight()
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            DepartmentsFlowchartPane(
+                orderedDepartments = orderedDepartments,
+                columns = flowchartColumns,
+                isRunning = state.isRunning,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (logsSideBySide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    DepartmentProgrammingLogPanel(
+                        state = state,
+                        entries = programmingLogs,
+                        onProbeAndHeal = onProbeAndHeal,
+                        modifier = Modifier.weight(1f)
+                    )
+                    DepartmentRuntimeLanguageLogPanel(
+                        state = state,
+                        entries = runtimeLangLogs,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
                 DepartmentProgrammingLogPanel(
                     state = state,
                     entries = programmingLogs,
                     onProbeAndHeal = onProbeAndHeal,
-                    modifier = Modifier
-                        .weight(0.42f)
-                        .fillMaxHeight()
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                DepartmentsFlowchartPane(
-                    orderedDepartments = orderedDepartments,
-                    twoColumns = false,
-                    isRunning = state.isRunning,
-                    scrollable = false,
                     modifier = Modifier.fillMaxWidth()
                 )
-                DepartmentProgrammingLogPanel(
+                DepartmentRuntimeLanguageLogPanel(
                     state = state,
-                    entries = programmingLogs,
-                    onProbeAndHeal = onProbeAndHeal,
-                    boundedListHeight = true,
+                    entries = runtimeLangLogs,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -252,21 +392,18 @@ fun DepartmentsOverviewPanel(
 @Composable
 private fun DepartmentsFlowchartPane(
     orderedDepartments: List<DepartmentInfo>,
-    twoColumns: Boolean,
+    columns: Int,
     isRunning: Boolean,
-    scrollable: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val hasActiveNode = orderedDepartments.any { isDepartmentWorking(it) }
-    val scrollModifier = if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier
 
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
             .background(StudioPanelBg)
             .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
-            .padding(14.dp)
-            .then(scrollModifier),
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -282,7 +419,7 @@ private fun DepartmentsFlowchartPane(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Alur flowchart paralel 6 departemen tersinkron bersama agen Studio.",
+                    text = "Alur flowchart paralel 6 departemen tersinkron bersama agen Studio; log eksekusi & bahasa pemrograman tampil di bawah kotak.",
                     color = StudioTextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
@@ -317,55 +454,49 @@ private fun DepartmentsFlowchartPane(
             }
         }
 
-        if (twoColumns) {
-            val rows = orderedDepartments.chunked(2)
+        if (columns > 1) {
+            val rows = orderedDepartments.chunked(columns)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("departments_flowchart_grid"),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                rows.forEachIndexed { rowIndex, pair ->
-                    val leftDept = pair.getOrNull(0)
-                    val rightDept = pair.getOrNull(1)
-                    val pairActive = (leftDept != null && isDepartmentWorking(leftDept)) ||
-                        (rightDept != null && isDepartmentWorking(rightDept))
-
+                rows.forEachIndexed { rowIndex, rowItems ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(IntrinsicSize.Min),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (leftDept != null) {
+                        rowItems.forEachIndexed { colIndex, dept ->
+                            val globalIdx = rowIndex * columns + colIndex
                             DepartmentFlowNodeCard(
-                                stepNumber = rowIndex * 2 + 1,
-                                dept = leftDept,
+                                stepNumber = globalIdx + 1,
+                                dept = dept,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
                             )
-                        }
-                        if (rightDept != null) {
-                            HorizontalFlowConnector(
-                                active = pairActive,
-                                modifier = Modifier.width(26.dp).height(24.dp)
-                            )
-                            DepartmentFlowNodeCard(
-                                stepNumber = rowIndex * 2 + 2,
-                                dept = rightDept,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                            )
+                            if (colIndex < rowItems.lastIndex) {
+                                val nextDept = rowItems[colIndex + 1]
+                                HorizontalFlowConnector(
+                                    active = isDepartmentWorking(dept) || isDepartmentWorking(nextDept),
+                                    modifier = Modifier
+                                        .width(24.dp)
+                                        .height(24.dp)
+                                )
+                            }
                         }
                     }
 
                     if (rowIndex < rows.lastIndex) {
-                        val nextFirst = rows[rowIndex + 1].firstOrNull()
-                        val turnActive = (rightDept != null && isDepartmentWorking(rightDept)) ||
-                            (nextFirst != null && isDepartmentWorking(nextFirst))
+                        val lastInRow = rowItems.lastOrNull()
+                        val firstInNextRow = rows[rowIndex + 1].firstOrNull()
+                        val turnActive = (lastInRow != null && isDepartmentWorking(lastInRow)) ||
+                            (firstInNextRow != null && isDepartmentWorking(firstInNextRow))
                         FlowchartStepReturnConnector(
+                            columns = columns,
                             active = turnActive,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -530,7 +661,7 @@ private fun HorizontalFlowConnector(
         val y = size.height / 2f
         val startX = 2.dp.toPx()
         val tipX = size.width - 2.dp.toPx()
-        val arrowLen = 6.dp.toPx()
+        val arrowLen = 5.5.dp.toPx()
         val strokePx = if (active) 2.2.dp.toPx() else 1.6.dp.toPx()
 
         drawLine(
@@ -550,22 +681,23 @@ private fun HorizontalFlowConnector(
         drawPath(path = arrowPath, color = lineColor)
 
         if (active) {
-            drawCircle(color = StudioYellowGlow, radius = 5.5.dp.toPx(), center = Offset(size.width * 0.42f, y))
-            drawCircle(color = StudioYellowAccent, radius = 3.2.dp.toPx(), center = Offset(size.width * 0.42f, y))
+            drawCircle(color = StudioYellowGlow, radius = 5.dp.toPx(), center = Offset(size.width * 0.42f, y))
+            drawCircle(color = StudioYellowAccent, radius = 3.dp.toPx(), center = Offset(size.width * 0.42f, y))
         }
     }
 }
 
 @Composable
 private fun FlowchartStepReturnConnector(
+    columns: Int,
     active: Boolean,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
         val lineColor = if (active) StudioYellowAccent else StudioBlueBright.copy(alpha = 0.58f)
         val strokePx = if (active) 2.2.dp.toPx() else 1.5.dp.toPx()
-        val rightX = size.width * 0.77f
-        val leftX = size.width * 0.23f
+        val rightX = if (columns >= 3) size.width * 0.84f else size.width * 0.77f
+        val leftX = if (columns >= 3) size.width * 0.16f else size.width * 0.23f
         val midY = size.height / 2f
         val topY = 0f
         val tipY = size.height - 2.dp.toPx()
@@ -638,7 +770,6 @@ private fun DepartmentProgrammingLogPanel(
     state: AgenticStudioUiState,
     entries: List<ProgrammingLogItem>,
     onProbeAndHeal: () -> Unit,
-    boundedListHeight: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -712,10 +843,7 @@ private fun DepartmentProgrammingLogPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(
-                    if (boundedListHeight) Modifier.heightIn(min = 220.dp, max = 360.dp)
-                    else Modifier.weight(1f)
-                )
+                .heightIn(min = 240.dp, max = 360.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0x66061326))
                 .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
@@ -730,8 +858,12 @@ private fun DepartmentProgrammingLogPanel(
                     items = entries,
                     key = { _, entry -> entry.id }
                 ) { idx, entry ->
-                    ProgrammingLogRow(
-                        item = entry,
+                    StreamTimelineRow(
+                        timeLabel = entry.timeLabel,
+                        stageTag = entry.stageTag,
+                        message = entry.message,
+                        isActive = entry.isActive,
+                        isError = entry.isError,
                         isLast = idx == entries.lastIndex
                     )
                 }
@@ -741,8 +873,120 @@ private fun DepartmentProgrammingLogPanel(
 }
 
 @Composable
-private fun ProgrammingLogRow(
-    item: ProgrammingLogItem,
+private fun DepartmentRuntimeLanguageLogPanel(
+    state: AgenticStudioUiState,
+    entries: List<RuntimeLangLogItem>,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(entries.size) {
+        if (entries.isNotEmpty()) {
+            listState.animateScrollToItem(entries.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(StudioPanelBg)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(22.dp))
+            .padding(14.dp)
+            .testTag("department_runtime_lang_log_panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(StudioYellowAccent)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = stringResource(R.string.section_runtime_lang_log),
+                        color = StudioTextPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (state.isRunning) {
+                            "KOTLIN · PYTHON · SQL · HTTP (BERJALAN)"
+                        } else {
+                            "KOTLIN · PYTHON · SQL · C++/ARM64"
+                        },
+                        color = StudioYellowAccent,
+                        fontSize = 11.sp,
+                        fontFamily = JetBrainsMonoFontFamily
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(StudioPanelElevated)
+                    .border(1.dp, StudioYellowAccent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "${entries.size} runtime",
+                    color = StudioYellowAccent,
+                    fontSize = 10.5.sp,
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 240.dp, max = 360.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0x66061326))
+                .border(1.dp, StudioPanelBorder, RoundedCornerShape(16.dp))
+                .padding(10.dp)
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                itemsIndexed(
+                    items = entries,
+                    key = { _, entry -> entry.id }
+                ) { idx, entry ->
+                    StreamTimelineRow(
+                        timeLabel = entry.timeLabel,
+                        stageTag = entry.stageTag,
+                        message = entry.message,
+                        isActive = entry.isActive,
+                        isError = entry.isError,
+                        isLast = idx == entries.lastIndex
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamTimelineRow(
+    timeLabel: String,
+    stageTag: String,
+    message: String,
+    isActive: Boolean,
+    isError: Boolean,
     isLast: Boolean
 ) {
     Row(
@@ -760,8 +1004,8 @@ private fun ProgrammingLogRow(
                     .clip(CircleShape)
                     .background(
                         when {
-                            item.isError -> StudioDangerSoft
-                            item.isActive -> StudioYellowAccent
+                            isError -> StudioDangerSoft
+                            isActive -> StudioYellowAccent
                             else -> StudioBlueBright
                         }
                     )
@@ -780,12 +1024,12 @@ private fun ProgrammingLogRow(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (item.isError) StudioDangerBg else StudioPanelElevated)
+                .background(if (isError) StudioDangerBg else StudioPanelElevated)
                 .border(
                     1.dp,
                     when {
-                        item.isError -> StudioDangerBorder
-                        item.isActive -> StudioYellowAccent.copy(alpha = 0.65f)
+                        isError -> StudioDangerBorder
+                        isActive -> StudioYellowAccent.copy(alpha = 0.65f)
                         else -> StudioPanelBorder
                     },
                     RoundedCornerShape(12.dp)
@@ -799,10 +1043,10 @@ private fun ProgrammingLogRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = item.stageTag,
+                    text = stageTag,
                     color = when {
-                        item.isError -> StudioDangerSoft
-                        item.isActive -> StudioYellowAccent
+                        isError -> StudioDangerSoft
+                        isActive -> StudioYellowAccent
                         else -> StudioBlueBright
                     },
                     fontSize = 10.5.sp,
@@ -811,14 +1055,14 @@ private fun ProgrammingLogRow(
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = item.timeLabel,
+                    text = timeLabel,
                     color = StudioTextSecondary,
                     fontSize = 10.sp,
                     fontFamily = JetBrainsMonoFontFamily
                 )
             }
             Text(
-                text = item.message,
+                text = message,
                 color = StudioTextPrimary,
                 fontSize = 12.sp,
                 fontFamily = JetBrainsMonoFontFamily,

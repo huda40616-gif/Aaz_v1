@@ -1069,6 +1069,11 @@ fun StudioProviderDialog(
     var endpointInput by remember(initialConfig) { mutableStateOf(initialConfig.endpoint) }
     var llamaEndpointInput by remember(initialConfig) { mutableStateOf(initialConfig.llamaFallbackEndpoint) }
     var enableLlamaFallback by remember(initialConfig) { mutableStateOf(initialConfig.enableOfflineLlamaFallback) }
+    var crushEndpointInput by remember(initialConfig) { mutableStateOf(initialConfig.crushEndpoint) }
+    var enableCrushWorker by remember(initialConfig) { mutableStateOf(initialConfig.enableCrushWorker) }
+    var openCodeEndpointInput by remember(initialConfig) { mutableStateOf(initialConfig.openCodeEndpoint) }
+    var enableOpenCodeWorker by remember(initialConfig) { mutableStateOf(initialConfig.enableOpenCodeWorker) }
+    var selectedGatewayTarget by remember(initialConfig) { mutableStateOf(initialConfig.gatewayRouteTarget) }
     var modelInput by remember(initialConfig) { mutableStateOf(initialConfig.model) }
     var apiKeyInput by remember(initialConfig) { mutableStateOf(initialConfig.apiKey) }
     var headersInput by remember(initialConfig) { mutableStateOf(initialConfig.customHeadersRaw) }
@@ -1201,6 +1206,108 @@ fun StudioProviderDialog(
                         tag = "provider_llama_endpoint_input"
                     )
                 }
+                Text(
+                    text = "Rute Runtime Gateway & Adapter Worker",
+                    color = StudioBlueBright,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GatewayRouteTarget.entries.forEach { target ->
+                        val active = selectedGatewayTarget == target
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) StudioBlueMain else StudioPanelElevated)
+                                .border(
+                                    1.dp,
+                                    if (active) StudioYellowAccent else StudioPanelBorder,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .clickable { selectedGatewayTarget = target }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("dialog_gateway_${target.wireId}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = target.shortLabel,
+                                color = if (active) StudioTextPrimary else StudioTextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { enableCrushWorker = !enableCrushWorker },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = enableCrushWorker,
+                        onCheckedChange = { enableCrushWorker = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = StudioBlueMain,
+                            uncheckedColor = StudioTextSecondary,
+                            checkmarkColor = StudioTextPrimary
+                        ),
+                        modifier = Modifier.testTag("enable_crush_worker_checkbox")
+                    )
+                    Text(
+                        text = "Aktifkan Adapter AAZ-CRUSH (tahan-offline)",
+                        color = StudioTextPrimary,
+                        fontSize = 12.sp
+                    )
+                }
+                if (enableCrushWorker) {
+                    StudioCompactField(
+                        value = crushEndpointInput,
+                        onValueChange = { crushEndpointInput = it },
+                        placeholder = "Endpoint AAZ-CRUSH (http://127.0.0.1:3003/v1/chat/completions)",
+                        enabled = true,
+                        tag = "provider_crush_endpoint_input"
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clickable { enableOpenCodeWorker = !enableOpenCodeWorker },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = enableOpenCodeWorker,
+                        onCheckedChange = { enableOpenCodeWorker = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = StudioBlueMain,
+                            uncheckedColor = StudioTextSecondary,
+                            checkmarkColor = StudioTextPrimary
+                        ),
+                        modifier = Modifier.testTag("enable_opencode_worker_checkbox")
+                    )
+                    Text(
+                        text = "Aktifkan Adapter AAZ-OpenCode (HTTP + Termux IPC)",
+                        color = StudioTextPrimary,
+                        fontSize = 12.sp
+                    )
+                }
+                if (enableOpenCodeWorker) {
+                    StudioCompactField(
+                        value = openCodeEndpointInput,
+                        onValueChange = { openCodeEndpointInput = it },
+                        placeholder = "Endpoint AAZ-OpenCode (http://127.0.0.1:4096/v1/chat/completions)",
+                        enabled = true,
+                        tag = "provider_opencode_endpoint_input"
+                    )
+                }
                 BasicTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
@@ -1273,6 +1380,11 @@ fun StudioProviderDialog(
                                 endpoint = endpointInput.trim(),
                                 llamaFallbackEndpoint = llamaEndpointInput.trim(),
                                 enableOfflineLlamaFallback = enableLlamaFallback,
+                                gatewayRouteTarget = selectedGatewayTarget,
+                                crushEndpoint = crushEndpointInput.trim().ifEmpty { AiProviderConfig.DEFAULT_CRUSH_ENDPOINT },
+                                openCodeEndpoint = openCodeEndpointInput.trim().ifEmpty { AiProviderConfig.DEFAULT_OPENCODE_ENDPOINT },
+                                enableCrushWorker = enableCrushWorker,
+                                enableOpenCodeWorker = enableOpenCodeWorker,
                                 model = modelInput.trim(),
                                 apiKey = apiKeyInput,
                                 customHeadersRaw = headersInput

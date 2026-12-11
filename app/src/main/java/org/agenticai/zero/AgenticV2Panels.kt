@@ -3,14 +3,20 @@ package org.agenticai.zero
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -39,11 +45,14 @@ import org.agenticai.zero.ui.theme.StudioPanelBorderStrong
 import org.agenticai.zero.ui.theme.StudioPanelElevated
 import org.agenticai.zero.ui.theme.StudioTextPrimary
 import org.agenticai.zero.ui.theme.StudioTextSecondary
+import org.agenticai.zero.ui.theme.StudioYellowAccent
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ServicesAndAutoHealPanel(
     state: AgenticStudioUiState,
     onProbeAndHeal: () -> Unit,
+    onSelectGatewayTarget: (GatewayRouteTarget) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -121,6 +130,11 @@ fun ServicesAndAutoHealPanel(
                 )
             }
         }
+
+        RuntimeGatewayCard(
+            state = state,
+            onSelectTarget = onSelectGatewayTarget
+        )
 
         state.services.forEach { svc ->
             Column(
@@ -205,6 +219,141 @@ fun ServicesAndAutoHealPanel(
                         text = Endpoint.redact(entry.details, state.providerConfig.apiKey),
                         color = StudioTextPrimary,
                         fontSize = 12.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RuntimeGatewayCard(
+    state: AgenticStudioUiState,
+    onSelectTarget: (GatewayRouteTarget) -> Unit
+) {
+    val snapshot = state.gatewaySnapshot
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(StudioPanelElevated)
+            .border(1.dp, StudioPanelBorderStrong, RoundedCornerShape(16.dp))
+            .padding(12.dp)
+            .testTag("runtime_gateway_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(StudioYellowAccent)
+                )
+                Text(
+                    text = "Runtime Gateway (CRUSH · OpenCode · Termux)",
+                    color = StudioTextPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                text = "${snapshot.onlineCount}/${snapshot.workers.size} siap",
+                color = StudioYellowAccent,
+                fontSize = 11.sp,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        Text(
+            text = snapshot.summaryText() + if (state.lastWorkerUsed.isNotBlank()) {
+                " | Terakhir: ${state.lastWorkerUsed}"
+            } else {
+                ""
+            },
+            color = StudioBlueBright,
+            fontSize = 11.sp,
+            fontFamily = JetBrainsMonoFontFamily,
+            lineHeight = 15.sp,
+            modifier = Modifier.testTag("runtime_gateway_summary")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            GatewayRouteTarget.entries.forEach { target ->
+                val selected = state.providerConfig.gatewayRouteTarget == target
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) StudioBlueMain else StudioPanelBg)
+                        .border(
+                            1.dp,
+                            if (selected) StudioYellowAccent else StudioPanelBorder,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable(enabled = !state.isRunning) { onSelectTarget(target) }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("gateway_target_${target.wireId}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = target.shortLabel,
+                        color = if (selected) StudioTextPrimary else StudioTextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            snapshot.workers.forEach { worker ->
+                val badgeColor = when (worker.availability) {
+                    WorkerAvailability.ONLINE -> StudioYellowAccent
+                    WorkerAvailability.STANDBY -> StudioBlueBright
+                    WorkerAvailability.OFFLINE -> StudioDangerSoft
+                    WorkerAvailability.DISABLED -> StudioTextSecondary
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioPanelBg)
+                        .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .testTag("worker_adapter_card_${worker.workerId}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(badgeColor)
+                    )
+                    Text(
+                        text = "${worker.displayName}: ${worker.availability.label}",
+                        color = StudioTextPrimary,
+                        fontSize = 11.sp,
+                        fontFamily = JetBrainsMonoFontFamily
                     )
                 }
             }

@@ -27,7 +27,8 @@ data class OrchestrationOutcome(
     val finalText: String,
     val totalMs: Long,
     val usedFallback: Boolean = false,
-    val fallbackReason: String? = null
+    val fallbackReason: String? = null,
+    val workerUsed: String = ""
 )
 
 /**
@@ -77,6 +78,9 @@ class AgenticOrchestrator(
         val answer = completion.text.trim()
         val totalMs = maxOf(0L, System.currentTimeMillis() - runStartMs)
 
+        val workerTag = completion.workerUsed.ifBlank {
+            providerConfig.gatewayRouteTarget.shortLabel
+        }
         if (completion.usedFallback) {
             val reason = completion.fallbackReason ?: "Layanan AI langsung tidak tersedia."
             onEvent(
@@ -86,11 +90,18 @@ class AgenticOrchestrator(
                     isError = true
                 )
             )
+        } else if (!completion.fallbackReason.isNullOrBlank()) {
+            onEvent(
+                OrchestratorEvent.Log(
+                    agentLabel = "gateway",
+                    message = "${completion.fallbackReason} — dijawab oleh $workerTag (${StudioDefaults.formatSecondsMs(totalMs)})."
+                )
+            )
         } else {
             onEvent(
                 OrchestratorEvent.Log(
                     agentLabel = "model",
-                    message = "Respons HTTP 200 diterima dari endpoint langsung (${StudioDefaults.formatSecondsMs(totalMs)})."
+                    message = "Respons HTTP 200 diterima dari $workerTag (${StudioDefaults.formatSecondsMs(totalMs)})."
                 )
             )
         }
@@ -99,7 +110,8 @@ class AgenticOrchestrator(
             finalText = answer,
             totalMs = totalMs,
             usedFallback = completion.usedFallback,
-            fallbackReason = completion.fallbackReason
+            fallbackReason = completion.fallbackReason,
+            workerUsed = workerTag
         )
     }
 
@@ -215,6 +227,7 @@ class AgenticOrchestrator(
 
         var previousOutput = ""
         var lastOutput = ""
+        var lastWorkerTag = providerConfig.gatewayRouteTarget.shortLabel
         val cumulativeByAgentId = mutableMapOf<String, Long>()
         cumulativeByAgentId[plannerAgent.id] = plannerElapsedMs
 
@@ -274,6 +287,9 @@ class AgenticOrchestrator(
             val stepElapsedMs = maxOf(0L, System.currentTimeMillis() - stepStartMs)
             val totalAgentMs = (cumulativeByAgentId[agent.id] ?: 0L) + stepElapsedMs
             cumulativeByAgentId[agent.id] = totalAgentMs
+            if (stepCompletion.workerUsed.isNotBlank()) {
+                lastWorkerTag = stepCompletion.workerUsed
+            }
 
             if (stepCompletion.usedFallback) {
                 anyFallbackUsed = true
@@ -316,7 +332,8 @@ class AgenticOrchestrator(
             finalText = lastOutput,
             totalMs = totalMs,
             usedFallback = anyFallbackUsed,
-            fallbackReason = lastFallbackReason
+            fallbackReason = lastFallbackReason,
+            workerUsed = lastWorkerTag
         )
     }
 }

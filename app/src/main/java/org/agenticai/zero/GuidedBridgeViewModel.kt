@@ -22,10 +22,16 @@ class GuidedBridgeViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val aiProvider: AiServiceProvider = SwappableAiProviderRegistry(),
     private val controlClient: AazControlClient = AazControlClient(ioDispatcher = ioDispatcher),
-    initialApprovalRepository: ApprovalRepository? = null
+    initialApprovalRepository: ApprovalRepository? = null,
+    private val runtimeGateway: AazRuntimeGateway = AazRuntimeGateway(
+        aiProvider = aiProvider,
+        crushAdapter = AazCrushAdapter(ioDispatcher = ioDispatcher),
+        openCodeAdapter = AazOpenCodeAdapter(ioDispatcher = ioDispatcher),
+        ioDispatcher = ioDispatcher
+    )
 ) : ViewModel() {
 
-    private val orchestrator = AgenticOrchestrator(aiProvider)
+    private val orchestrator = AgenticOrchestrator(runtimeGateway)
     private val _uiState = MutableStateFlow(AgenticStudioUiState(bridgeDirPath = bridgeDirPath))
     val uiState: StateFlow<AgenticStudioUiState> = _uiState.asStateFlow()
 
@@ -154,10 +160,23 @@ class GuidedBridgeViewModel(
                 approvalRepository?.logAudit(event = "AUTO_HEAL_TRIGGERED", detail = healNote)
             }
 
+            val gatewaySnapshot = runtimeGateway.probeAllWorkers(
+                config = currentCfg,
+                bridgeDirPath = bridgeDirPath,
+                hasStoragePermission = _uiState.value.hasStoragePermission,
+                freeLlmProbe = freeLlmProbe,
+                llamaProbe = llamaProbe,
+                controlReachable = backendSnapshot.controlReachable
+            )
+            val crushWorker = gatewaySnapshot.workers.firstOrNull { it.workerId == "aaz_crush" }
+            val openCodeWorker = gatewaySnapshot.workers.firstOrNull { it.workerId == "aaz_opencode" }
+
             val mergedServices = mergeServices(
                 backendServices = backendSnapshot.services,
                 freeLlmProbe = freeLlmProbe,
                 llamaProbe = llamaProbe,
+                crushWorker = crushWorker,
+                openCodeWorker = openCodeWorker,
                 controlReachable = backendSnapshot.controlReachable
             )
 
@@ -183,13 +202,15 @@ class GuidedBridgeViewModel(
                     backendSnapshot.departments
                 } else {
                     state.departments.map { dept ->
-                        if (dept.id == "operations") {
-                            dept.copy(
+                        when (dept.id) {
+                            "operations" -> dept.copy(
                                 statusLabel = if (freeLlmProbe.healthy) "siap" else "pemulihan",
                                 currentTask = redactActive(healNote)
                             )
-                        } else {
-                            dept
+                            "development" -> dept.copy(
+                                currentTask = "Gateway ${gatewaySnapshot.onlineCount}/${gatewaySnapshot.workers.size} worker siap (CRUSH/OpenCode tahan-offline)"
+                            )
+                            else -> dept
                         }
                     }
                 }
@@ -210,6 +231,7 @@ class GuidedBridgeViewModel(
                     serviceState = nextServiceState,
                     controlServerReachable = backendSnapshot.controlReachable,
                     services = mergedServices,
+                    gatewaySnapshot = gatewaySnapshot,
                     departments = mergedDepts,
                     deleteApprovals = mergedApprovals,
                     auditLogs = mergedAudit,
@@ -275,12 +297,58 @@ class GuidedBridgeViewModel(
         _uiState.update { it.copy(showProviderDialog = false) }
     }
 
+    fun selectGatewayTarget(target: GatewayRouteTarget) {
+        if (_uiState.value.isRunning) {
+            _uiState.update {
+                it.copy(
+                    headerFeedback = "Tidak dapat mengganti rute Runtime Gateway saat proses sedang berjalan.",
+                    headerFeedbackIsError = true
+                )
+            }
+            return
+        }
+        val entry = redactedLog(
+            agentLabel = "gateway",
+            message = "Rute Runtime Gateway dipilih: ${target.label}."
+        )
+        approvalRepository?.logAudit(
+            event = "GATEWAY_ROUTE_CHANGED",
+            detail = "Rute Runtime Gateway diatur ke ${target.wireId}."
+        )
+        _uiState.update { state ->
+            val updatedCfg = state.providerConfig.copy(gatewayRouteTarget = target)
+            state.copy(
+                providerConfig = updatedCfg,
+                gatewaySnapshot = state.gatewaySnapshot.copy(
+                    activeTarget = target,
+                    lastRouteUsed = target.label
+                ),
+                headerFeedback = null,
+                headerFeedbackIsError = false,
+                logs = state.logs + entry
+            )
+        }
+    }
+
     fun updateProviderConfig(newConfig: AiProviderConfig) {
         if (_uiState.value.isRunning) return
-        if (newConfig.kind != AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER &&
-            newConfig.endpoint.isNotBlank() &&
-            !EndpointSecurityValidator.isAllowedEndpointUrl(newConfig.endpoint)
-        ) {
+        val urlsToValidate = buildList {
+            if (newConfig.kind != AiProviderKind.FIREBASE_REQUIRED_PLACEHOLDER &&
+                newConfig.endpoint.isNotBlank()
+            ) {
+                add(newConfig.endpoint)
+            }
+            if (newConfig.enableOfflineLlamaFallback && newConfig.llamaFallbackEndpoint.isNotBlank()) {
+                add(newConfig.llamaFallbackEndpoint)
+            }
+            if (newConfig.enableCrushWorker && newConfig.crushEndpoint.isNotBlank()) {
+                add(newConfig.crushEndpoint)
+            }
+            if (newConfig.enableOpenCodeWorker && newConfig.openCodeEndpoint.isNotBlank()) {
+                add(newConfig.openCodeEndpoint)
+            }
+        }
+        if (urlsToValidate.any { !EndpointSecurityValidator.isAllowedEndpointUrl(it) }) {
             _uiState.update {
                 it.copy(
                     headerFeedback = "Endpoint ditolak: HTTP cleartext hanya diizinkan untuk 127.0.0.1 atau localhost; gunakan HTTPS untuk host jarak jauh.",
@@ -292,15 +360,19 @@ class GuidedBridgeViewModel(
         secretVault?.saveApiKey(newConfig.apiKey)
         val logEntry = redactedLog(
             agentLabel = "sistem",
-            message = "Penyedia AI diatur ke: ${newConfig.kind.label} (${newConfig.model.ifBlank { AiProviderConfig.DEFAULT_MODEL }})."
+            message = "Penyedia AI diatur ke: ${newConfig.kind.label} | Gateway: ${newConfig.gatewayRouteTarget.shortLabel} (${newConfig.model.ifBlank { AiProviderConfig.DEFAULT_MODEL }})."
         )
         approvalRepository?.logAudit(
             event = "PROVIDER_CONFIG_UPDATED",
-            detail = "Konfigurasi penyedia diubah ke ${newConfig.endpoint} (model ${newConfig.model})."
+            detail = "Konfigurasi penyedia & gateway diubah ke ${newConfig.endpoint} (model ${newConfig.model}, rute ${newConfig.gatewayRouteTarget.wireId})."
         )
         _uiState.update {
             it.copy(
                 providerConfig = newConfig,
+                gatewaySnapshot = it.gatewaySnapshot.copy(
+                    activeTarget = newConfig.gatewayRouteTarget,
+                    lastRouteUsed = newConfig.gatewayRouteTarget.label
+                ),
                 showProviderDialog = false,
                 headerFeedback = null,
                 headerFeedbackIsError = false,
@@ -727,6 +799,8 @@ class GuidedBridgeViewModel(
                     val fallbackBanner = if (outcome.usedFallback) {
                         val reason = redactActive(outcome.fallbackReason ?: "Layanan AI langsung tidak tersedia.")
                         "Menampilkan respons contoh karena panggilan langsung gagal: $reason"
+                    } else if (!outcome.fallbackReason.isNullOrBlank()) {
+                        redactActive(outcome.fallbackReason)
                     } else {
                         null
                     }
@@ -737,6 +811,10 @@ class GuidedBridgeViewModel(
                         headerBadgeKind = HeaderBadgeKind.DONE,
                         resultText = redactActive(outcome.finalText),
                         usedFallbackNotice = fallbackBanner,
+                        lastWorkerUsed = outcome.workerUsed,
+                        gatewaySnapshot = state.gatewaySnapshot.copy(
+                            lastRouteUsed = outcome.workerUsed.ifBlank { state.gatewaySnapshot.lastRouteUsed }
+                        ),
                         totalElapsedMs = finalMs
                     )
                 }
@@ -999,6 +1077,8 @@ class GuidedBridgeViewModel(
         backendServices: List<ServiceStatusEntry>,
         freeLlmProbe: ServiceProbeResult,
         llamaProbe: ServiceProbeResult,
+        crushWorker: WorkerAdapterState?,
+        openCodeWorker: WorkerAdapterState?,
         controlReachable: Boolean
     ): List<ServiceStatusEntry> {
         val byId = backendServices.associateBy { it.serviceId }
@@ -1015,6 +1095,26 @@ class GuidedBridgeViewModel(
                 latencyMs = freeLlmProbe.latencyMs,
                 autoHealCount = freeExisting?.autoHealCount ?: 0,
                 detail = redactActive(freeLlmProbe.detail)
+            ),
+            ServiceStatusEntry(
+                serviceId = "aaz_crush",
+                label = "AAZ-CRUSH Adapter (Worker)",
+                endpoint = crushWorker?.endpoint ?: _uiState.value.providerConfig.crushEndpoint,
+                healthy = crushWorker?.healthy == true,
+                statusLabel = crushWorker?.availability?.label ?: "OFFLINE",
+                latencyMs = crushWorker?.latencyMs ?: 0L,
+                autoHealCount = 0,
+                detail = redactActive(crushWorker?.detail ?: "AAZ-CRUSH offline; Studio tetap berjalan.")
+            ),
+            ServiceStatusEntry(
+                serviceId = "aaz_opencode",
+                label = "AAZ-OpenCode Adapter (Worker)",
+                endpoint = openCodeWorker?.endpoint ?: _uiState.value.providerConfig.openCodeEndpoint,
+                healthy = openCodeWorker?.healthy == true,
+                statusLabel = openCodeWorker?.availability?.label ?: "STANDBY",
+                latencyMs = openCodeWorker?.latencyMs ?: 0L,
+                autoHealCount = 0,
+                detail = redactActive(openCodeWorker?.detail ?: "Siaga via HTTP :4096 atau Termux bridge.")
             ),
             ServiceStatusEntry(
                 serviceId = "control_server",

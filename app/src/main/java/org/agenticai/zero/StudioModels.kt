@@ -179,6 +179,8 @@ data class AgenticStudioUiState(
     val daemonStatus: BridgeDaemonStatus = BridgeDaemonStatus(),
     val bridgeDirPath: String = GuidedBridgeConstants.SHARED_DIR_PATH,
     val providerConfig: AiProviderConfig = AiProviderConfig(),
+    val gatewaySnapshot: RuntimeGatewaySnapshot = RuntimeGatewaySnapshot(),
+    val lastWorkerUsed: String = "",
     val showProviderDialog: Boolean = false
 ) {
     val pendingDeleteCount: Int
@@ -259,6 +261,22 @@ object StudioDefaults {
             detail = "Menunggu pemeriksaan awal"
         ),
         ServiceStatusEntry(
+            serviceId = "aaz_crush",
+            label = "AAZ-CRUSH Adapter (Worker)",
+            endpoint = AiProviderConfig.DEFAULT_CRUSH_ENDPOINT,
+            healthy = false,
+            statusLabel = "SIAGA",
+            detail = "Worker CRUSH opsional; Studio tetap berjalan bila offline"
+        ),
+        ServiceStatusEntry(
+            serviceId = "aaz_opencode",
+            label = "AAZ-OpenCode Adapter (Worker)",
+            endpoint = AiProviderConfig.DEFAULT_OPENCODE_ENDPOINT,
+            healthy = false,
+            statusLabel = "SIAGA",
+            detail = "Worker OpenCode + Bridge Termux opsional; tahan-offline"
+        ),
+        ServiceStatusEntry(
             serviceId = "control_server",
             label = "Control Server AAZ v2",
             endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
@@ -273,6 +291,75 @@ object StudioDefaults {
             healthy = false,
             statusLabel = "OPSIONAL",
             detail = "Siaga sebagai cadangan offline lokal"
+        )
+    )
+
+    fun defaultWorkerAdapters(): List<WorkerAdapterState> = listOf(
+        WorkerAdapterState(
+            workerId = "freellmapi",
+            displayName = "FreeLLMAPI",
+            adapterType = "HTTP Primary",
+            endpoint = AiProviderConfig.DEFAULT_ENDPOINT,
+            enabled = true,
+            healthy = false,
+            availability = WorkerAvailability.OFFLINE,
+            detail = "Menunggu probe gateway",
+            capabilities = listOf("chat", "auto-router", "free-tier")
+        ),
+        WorkerAdapterState(
+            workerId = "aaz_crush",
+            displayName = "AAZ-CRUSH",
+            adapterType = "CRUSH Adapter",
+            endpoint = AiProviderConfig.DEFAULT_CRUSH_ENDPOINT,
+            enabled = true,
+            healthy = false,
+            availability = WorkerAvailability.OFFLINE,
+            detail = "Worker opsional (tahan-offline)",
+            capabilities = listOf("code-edit", "cli-tools", "refactor")
+        ),
+        WorkerAdapterState(
+            workerId = "aaz_opencode",
+            displayName = "AAZ-OpenCode",
+            adapterType = "OpenCode Adapter",
+            endpoint = AiProviderConfig.DEFAULT_OPENCODE_ENDPOINT,
+            enabled = true,
+            healthy = false,
+            availability = WorkerAvailability.STANDBY,
+            detail = "Siaga via HTTP :4096 atau Termux bridge_daemon.py",
+            capabilities = listOf("opencode-run", "multi-agent", "termux-ipc")
+        ),
+        WorkerAdapterState(
+            workerId = "llama_cpp",
+            displayName = "llama.cpp",
+            adapterType = "Offline Local",
+            endpoint = AiProviderConfig.DEFAULT_LLAMA_FALLBACK_ENDPOINT,
+            enabled = true,
+            healthy = false,
+            availability = WorkerAvailability.OFFLINE,
+            detail = "Cadangan GGUF lokal ARM64",
+            capabilities = listOf("offline-gguf", "arm64")
+        ),
+        WorkerAdapterState(
+            workerId = "control_server",
+            displayName = "Control Server",
+            adapterType = "AAZ v2 API",
+            endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
+            enabled = true,
+            healthy = false,
+            availability = WorkerAvailability.OFFLINE,
+            detail = "Sinkronisasi opsional 127.0.0.1:3002",
+            capabilities = listOf("self-heal", "delete-gate", "audit")
+        ),
+        WorkerAdapterState(
+            workerId = "termux_bridge",
+            displayName = "Termux Bridge",
+            adapterType = "File IPC",
+            endpoint = GuidedBridgeConstants.SHARED_DIR_PATH,
+            enabled = true,
+            healthy = false,
+            availability = WorkerAvailability.STANDBY,
+            detail = "IPC /guided_bridge siap opsional",
+            capabilities = listOf("inbox-ipc", "opencode-daemon")
         )
     )
 

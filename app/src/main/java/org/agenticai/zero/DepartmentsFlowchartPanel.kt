@@ -103,11 +103,12 @@ internal fun buildDepartmentProgrammingLogs(state: AgenticStudioUiState): List<P
 
     val activeModel = state.providerConfig.model.ifBlank { AiProviderConfig.DEFAULT_MODEL }
     val healthyCount = state.services.count { it.healthy }
+    val gateway = state.gatewaySnapshot
     items += ProgrammingLogItem(
         id = "runtime-env",
         timeLabel = if (state.isRunning) "LIVE" else "INIT",
-        stageTag = "ROUTER · $activeModel",
-        message = "Pipeline AAZ v2 | Layanan sehat: $healthyCount/${state.services.size} | Integritas: ${if (FastIntegrityBridge.isNativeActive()) "ARM64 NDK" else "JVM SHA-256"}",
+        stageTag = "GATEWAY · ${gateway.activeTarget.shortLabel} · $activeModel",
+        message = "${gateway.summaryText()} | Layanan sehat: $healthyCount/${state.services.size} | Integritas: ${if (FastIntegrityBridge.isNativeActive()) "ARM64 NDK" else "JVM SHA-256"}",
         isActive = state.isRunning
     )
 
@@ -241,12 +242,14 @@ internal fun buildDepartmentRuntimeLanguageLogs(state: AgenticStudioUiState): Li
     )
 
     val healthyServices = state.services.count { it.healthy }
+    val crushWorker = state.gatewaySnapshot.workers.firstOrNull { it.workerId == "aaz_crush" }
+    val openCodeWorker = state.gatewaySnapshot.workers.firstOrNull { it.workerId == "aaz_opencode" }
     items += RuntimeLangLogItem(
         id = "lang-http-json",
         timeLabel = "$healthyServices/${state.services.size} UP",
-        stageTag = "JSON / HTTP · Smart Router ($activeModel)",
-        message = "POST $redactedEndpoint | Probe layanan lokal: $healthyServices dari ${state.services.size} sehat.",
-        isActive = state.isProbingServices
+        stageTag = "JSON / HTTP · Runtime Gateway ($activeModel)",
+        message = "Route ${state.gatewaySnapshot.activeTarget.shortLabel} -> $redactedEndpoint | CRUSH=${crushWorker?.availability?.label ?: "OFFLINE"}, OpenCode=${openCodeWorker?.availability?.label ?: "STANDBY"}.",
+        isActive = state.isProbingServices || state.isRunning
     )
 
     state.departments.filter { isDepartmentWorking(it) }.forEach { dept ->
@@ -308,6 +311,7 @@ fun DepartmentsOverviewPanel(
         state.stepChips,
         state.auditLogs,
         state.services,
+        state.gatewaySnapshot,
         state.providerConfig
     ) {
         buildDepartmentProgrammingLogs(state)
@@ -325,6 +329,7 @@ fun DepartmentsOverviewPanel(
         state.watchdogRunning,
         state.isProbingServices,
         state.totalElapsedMs,
+        state.gatewaySnapshot,
         state.providerConfig
     ) {
         buildDepartmentRuntimeLanguageLogs(state)

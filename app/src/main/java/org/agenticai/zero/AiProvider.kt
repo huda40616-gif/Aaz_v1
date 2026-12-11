@@ -33,7 +33,12 @@ data class AiProviderConfig(
     val customHeadersRaw: String = "",
     val model: String = DEFAULT_MODEL,
     val connectTimeoutMs: Int = 15_000,
-    val readTimeoutMs: Int = 60_000
+    val readTimeoutMs: Int = 60_000,
+    val gatewayRouteTarget: GatewayRouteTarget = GatewayRouteTarget.AUTO_SMART_ROUTER,
+    val crushEndpoint: String = DEFAULT_CRUSH_ENDPOINT,
+    val openCodeEndpoint: String = DEFAULT_OPENCODE_ENDPOINT,
+    val enableCrushWorker: Boolean = true,
+    val enableOpenCodeWorker: Boolean = true
 ) {
     fun parsedHeaders(): Map<String, String> {
         if (customHeadersRaw.isBlank()) return emptyMap()
@@ -55,6 +60,8 @@ data class AiProviderConfig(
     companion object {
         const val DEFAULT_ENDPOINT = "http://127.0.0.1:3001/v1/chat/completions"
         const val DEFAULT_LLAMA_FALLBACK_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions"
+        const val DEFAULT_CRUSH_ENDPOINT = "http://127.0.0.1:3003/v1/chat/completions"
+        const val DEFAULT_OPENCODE_ENDPOINT = "http://127.0.0.1:4096/v1/chat/completions"
         const val DEFAULT_CONTROL_BASE_URL = "http://127.0.0.1:3002"
         const val DEFAULT_MODEL = "auto"
         const val LEGACY_FREE_MODEL = "nvidia/nemotron-3.5-lightning:free"
@@ -72,7 +79,8 @@ data class AiCompletionOutput(
     val text: String,
     val usedFallback: Boolean = false,
     val fallbackReason: String? = null,
-    val usedOfflineLlama: Boolean = false
+    val usedOfflineLlama: Boolean = false,
+    val workerUsed: String = ""
 )
 
 sealed class AiProviderException(

@@ -46,6 +46,7 @@ class AndroidAppScaffoldTest(unittest.TestCase):
             "app/src/main/java/org/agenticai/zero/GuidedBridgeIpc.kt",
             "app/src/main/java/org/agenticai/zero/StudioModels.kt",
             "app/src/main/java/org/agenticai/zero/DisplaySpecConfig.kt",
+            "app/src/main/java/org/agenticai/zero/RuntimeGatewayAndAdapters.kt",
         ]
         missing = [rel for rel in required_files if not (ANDROID_ROOT / rel).is_file()]
         self.assertEqual(

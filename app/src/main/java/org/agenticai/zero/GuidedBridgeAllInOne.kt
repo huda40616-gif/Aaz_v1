@@ -129,6 +129,7 @@ fun GuidedBridgeAllInOne(
         onOpenProviderDialog = { viewModel.openProviderDialog() },
         onDismissProviderDialog = { viewModel.dismissProviderDialog() },
         onSaveProviderConfig = { viewModel.updateProviderConfig(it) },
+        onSelectGatewayTarget = { viewModel.selectGatewayTarget(it) },
         onRefresh = { viewModel.refresh(hasStoragePermission, isAutoRefresh = false) },
         onProbeAndHeal = { viewModel.probeAndAutoHealNow(context = context, forceAutoHeal = true) },
         onToggleAgentActive = { viewModel.toggleAgentActive(it) },
@@ -159,6 +160,7 @@ fun AgenticStudioScreen(
     onOpenProviderDialog: () -> Unit,
     onDismissProviderDialog: () -> Unit,
     onSaveProviderConfig: (AiProviderConfig) -> Unit,
+    onSelectGatewayTarget: (GatewayRouteTarget) -> Unit = {},
     onRefresh: () -> Unit,
     onProbeAndHeal: () -> Unit = {},
     onToggleAgentActive: (String) -> Unit,
@@ -253,6 +255,7 @@ fun AgenticStudioScreen(
                     ServicesAndAutoHealPanel(
                         state = state,
                         onProbeAndHeal = onProbeAndHeal,
+                        onSelectGatewayTarget = onSelectGatewayTarget,
                         modifier = Modifier.weight(1f)
                     )
                 }

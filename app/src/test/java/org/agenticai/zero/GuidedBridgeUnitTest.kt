@@ -491,6 +491,168 @@ class GuidedBridgeUnitTest {
         assertEquals(androidx.compose.ui.unit.Dp(340f), portraitMetrics.paneScrollHeight)
     }
 
+    @Test
+    fun `runtime gateway routes to CRUSH and OpenCode workers and stays resilient when workers are offline`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val crushServer = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0),
+            0
+        )
+        crushServer.createContext("/health") { ex ->
+            val body = """{"status":"ok","worker":"aaz-crush"}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        crushServer.createContext("/v1/chat/completions") { ex ->
+            val body = """{"choices":[{"message":{"content":"Output dari worker AAZ-CRUSH"}}]}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+
+        val openCodeServer = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0),
+            0
+        )
+        openCodeServer.createContext("/global/health") { ex ->
+            val body = """{"healthy":true,"version":"opencode"}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        openCodeServer.createContext("/v1/chat/completions") { ex ->
+            val body = """{"choices":[{"message":{"content":"Output dari worker AAZ-OpenCode"}}]}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+
+        val freeLlmServer = com.sun.net.httpserver.HttpServer.create(
+            java.net.InetSocketAddress("127.0.0.1", 0),
+            0
+        )
+        freeLlmServer.createContext("/v1/chat/completions") { ex ->
+            val body = """{"choices":[{"message":{"content":"Failover aktif dari FreeLLMAPI"}}]}""".toByteArray(Charsets.UTF_8)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+
+        crushServer.start()
+        openCodeServer.start()
+        freeLlmServer.start()
+        val tempBridgeDir = createTempDirCompat()
+
+        try {
+            val httpProvider = OpenAiCompatibleHttpProvider(dispatcher)
+            val registry = SwappableAiProviderRegistry(httpProvider = httpProvider)
+            val crushAdapter = AazCrushAdapter(httpProvider = httpProvider, ioDispatcher = dispatcher)
+            val openCodeAdapter = AazOpenCodeAdapter(httpProvider = httpProvider, ioDispatcher = dispatcher)
+            val gateway = AazRuntimeGateway(
+                aiProvider = registry,
+                crushAdapter = crushAdapter,
+                openCodeAdapter = openCodeAdapter,
+                ioDispatcher = dispatcher
+            )
+
+            val crushUrl = "http://127.0.0.1:${crushServer.address.port}/v1/chat/completions"
+            val openCodeUrl = "http://127.0.0.1:${openCodeServer.address.port}/v1/chat/completions"
+            val freeUrl = "http://127.0.0.1:${freeLlmServer.address.port}/v1/chat/completions"
+
+            val crushOut = gateway.generateWithMetadata(
+                AiCompletionRequest(
+                    systemPrompt = "",
+                    userPrompt = "Refaktor kode Kotlin",
+                    config = AiProviderConfig(
+                        gatewayRouteTarget = GatewayRouteTarget.AAZ_CRUSH_WORKER,
+                        crushEndpoint = crushUrl,
+                        openCodeEndpoint = openCodeUrl,
+                        endpoint = freeUrl,
+                        enableOfflineLlamaFallback = false
+                    )
+                )
+            )
+            assertEquals("Output dari worker AAZ-CRUSH", crushOut.text)
+            assertEquals("AAZ-CRUSH", crushOut.workerUsed)
+            assertFalse(crushOut.usedFallback)
+
+            val openCodeOut = gateway.generateWithMetadata(
+                AiCompletionRequest(
+                    systemPrompt = "",
+                    userPrompt = "Jalankan rencana OpenCode",
+                    config = AiProviderConfig(
+                        gatewayRouteTarget = GatewayRouteTarget.AAZ_OPENCODE_WORKER,
+                        crushEndpoint = crushUrl,
+                        openCodeEndpoint = openCodeUrl,
+                        endpoint = freeUrl,
+                        enableOfflineLlamaFallback = false
+                    )
+                )
+            )
+            assertEquals("Output dari worker AAZ-OpenCode", openCodeOut.text)
+            assertEquals("AAZ-OpenCode", openCodeOut.workerUsed)
+            assertFalse(openCodeOut.usedFallback)
+
+            // Simulasikan CRUSH sedang offline -> Gateway tetap sukses lewat FreeLLMAPI failover
+            crushServer.stop(0)
+            val offlineFailoverOut = gateway.generateWithMetadata(
+                AiCompletionRequest(
+                    systemPrompt = "",
+                    userPrompt = "Tetap jalan walau CRUSH offline",
+                    config = AiProviderConfig(
+                        gatewayRouteTarget = GatewayRouteTarget.AAZ_CRUSH_WORKER,
+                        crushEndpoint = crushUrl,
+                        openCodeEndpoint = openCodeUrl,
+                        endpoint = freeUrl,
+                        enableOfflineLlamaFallback = false
+                    )
+                )
+            )
+            assertEquals("Failover aktif dari FreeLLMAPI", offlineFailoverOut.text)
+            assertTrue(offlineFailoverOut.fallbackReason?.contains("AAZ-CRUSH offline") == true)
+            assertFalse(offlineFailoverOut.usedFallback)
+
+            // Simulasikan OpenCode HTTP offline tetapi Termux bridge status.json tersedia -> STANDBY IPC
+            openCodeServer.stop(0)
+            File(tempBridgeDir, "status.json").writeText(
+                """{"status":"idle","mode":"multi","step":"menunggu","ts":"2026-12-11T10:00:00Z","proxy":{"healthy":true}}"""
+            )
+            val snap = gateway.probeAllWorkers(
+                config = AiProviderConfig(
+                    crushEndpoint = crushUrl,
+                    openCodeEndpoint = openCodeUrl,
+                    endpoint = freeUrl
+                ),
+                bridgeDirPath = tempBridgeDir.absolutePath,
+                hasStoragePermission = true,
+                freeLlmProbe = ServiceProbeResult("freellmapi", "FreeLLMAPI", freeUrl, true, 200, 10, "Aktif"),
+                llamaProbe = ServiceProbeResult("llama_cpp", "llama.cpp", AiProviderConfig.DEFAULT_LLAMA_FALLBACK_ENDPOINT, false, 0, 0, "Offline"),
+                controlReachable = false
+            )
+            val crushState = snap.workers.first { it.workerId == "aaz_crush" }
+            val openCodeState = snap.workers.first { it.workerId == "aaz_opencode" }
+            assertEquals(WorkerAvailability.OFFLINE, crushState.availability)
+            assertEquals(WorkerAvailability.STANDBY, openCodeState.availability)
+
+            // Uji penolakan cleartext non-loopback untuk CRUSH/OpenCode pada ViewModel
+            val vm = GuidedBridgeViewModel(ioDispatcher = dispatcher)
+            vm.updateProviderConfig(
+                vm.uiState.value.providerConfig.copy(
+                    crushEndpoint = "http://192.168.1.99:3003/v1/chat/completions"
+                )
+            )
+            assertTrue(vm.uiState.value.headerFeedbackIsError)
+            assertTrue(vm.uiState.value.headerFeedback?.contains("127.0.0.1") == true)
+
+            vm.selectGatewayTarget(GatewayRouteTarget.AAZ_OPENCODE_WORKER)
+            assertEquals(GatewayRouteTarget.AAZ_OPENCODE_WORKER, vm.uiState.value.providerConfig.gatewayRouteTarget)
+        } finally {
+            runCatching { crushServer.stop(0) }
+            runCatching { openCodeServer.stop(0) }
+            runCatching { freeLlmServer.stop(0) }
+            tempBridgeDir.deleteRecursively()
+            Dispatchers.resetMain()
+        }
+    }
+
     private fun createTempDirCompat(): File {
         val dir = File(System.getProperty("java.io.tmpdir"), "aaz_studio_test_${System.nanoTime()}")
         dir.mkdirs()

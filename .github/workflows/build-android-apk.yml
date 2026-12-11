@@ -7,8 +7,13 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+concurrency:
+  group: build-android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-debug-apk:
+  static-checks-and-debug-apk:
+    name: Static checks and debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -21,32 +26,86 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Android SDK (API 35 & Build Tools 36.0.0)
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Android SDK Platform 35 and Build Tools 36.0.0
         run: |
           yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-35" "build-tools;36.0.0"
+          sdkmanager "platforms;android-35" "build-tools;36.0.0" "platform-tools"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare debug keystore and gradlew permissions
+      - name: Prepare keystore, wrapper permissions, and optional secrets
+        env:
+          FREELLMAPI_API_KEY: ${{ secrets.FREELLMAPI_API_KEY }}
         run: |
+          set -euo pipefail
           if [ ! -f "./debug.keystore" ] && [ -f "./debug.keystore.base64" ]; then
             base64 -d ./debug.keystore.base64 > ./debug.keystore
+          fi
+          if [ ! -f "./debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
           fi
+          if [ -n "${FREELLMAPI_API_KEY:-}" ]; then
+            printf 'FREELLMAPI_API_KEY=%s\n' "${FREELLMAPI_API_KEY}" > .env
+          fi
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Run lint, unit tests, and assembleDebug
+        run: |
+          ./gradlew :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Verify APK integrity and generate SHA-256
+        id: verify_apk
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::Missing or empty $APK_PATH"
+            exit 1
+          fi
+          unzip -tq "$APK_PATH"
+          sha256sum "$APK_PATH" > "${APK_PATH}.sha256"
+          APK_SIZE=$(stat -c '%s' "$APK_PATH")
+          APK_SHA=$(awk '{print $1}' "${APK_PATH}.sha256")
+          echo "apk_size=$APK_SIZE" >> "$GITHUB_OUTPUT"
+          echo "apk_sha=$APK_SHA" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Build Android Debug APK Summary"
+            echo ""
+            echo "- **Application ID:** \`org.agenticai.zero\`"
+            echo "- **APK Path:** \`$APK_PATH\`"
+            echo "- **Size:** \`${APK_SIZE}\` bytes"
+            echo "- **SHA-256:** \`${APK_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload app-debug.apk artifact
         uses: actions/upload-artifact@v4
         with:
           name: aaz-android-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
+
+      - name: Upload lint and unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-checks-reports
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore

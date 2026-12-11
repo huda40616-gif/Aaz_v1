@@ -6,6 +6,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def resolve_android_root() -> Path:
+    if (REPO_ROOT / "app" / "build.gradle.kts").is_file():
+        return REPO_ROOT
     nested = REPO_ROOT / "android-app"
     if (nested / "app" / "build.gradle.kts").is_file():
         return nested
@@ -63,6 +65,53 @@ class AndroidAppScaffoldTest(unittest.TestCase):
         self.assertIn("http://127.0.0.1:3001/v1/chat/completions", ai_provider)
         self.assertIn("nvidia/nemotron-3.5-lightning:free", ai_provider)
         self.assertIn("BuildConfig.FREELLMAPI_API_KEY", ai_provider)
+
+    def test_bak_files_isolated_from_active_app_and_gitignore_clean(self) -> None:
+        settings_gradle = (ANDROID_ROOT / "settings.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn('include(":app")', settings_gradle)
+        self.assertNotIn("android-app", settings_gradle)
+
+        active_bak_files = [
+            str(p.relative_to(ANDROID_ROOT))
+            for p in (ANDROID_ROOT / "app" / "src").rglob("*.bak")
+        ]
+        self.assertEqual(
+            active_bak_files,
+            [],
+            f"Ditemukan berkas .bak di modul aktif app/src/: {active_bak_files}",
+        )
+
+        gitignore_path = REPO_ROOT / ".gitignore"
+        if gitignore_path.is_file():
+            gitignore = gitignore_path.read_text(encoding="utf-8")
+            for marker in ("<<<<<<<", "=======", ">>>>>>>"):
+                self.assertNotIn(marker, gitignore)
+            self.assertIn(".env", gitignore)
+            self.assertIn("!.env.example", gitignore)
+            self.assertIn("!apk-distribution/app-debug.apk", gitignore)
+
+    def test_no_hardcoded_freellmapi_secret_in_android_sources(self) -> None:
+        scan_roots = [
+            ANDROID_ROOT / "app" / "src",
+            ANDROID_ROOT / "app" / "build.gradle.kts",
+            REPO_ROOT / "android-app" / "app" / "src",
+            REPO_ROOT / "android-app" / "app" / "build.gradle.kts",
+            REPO_ROOT / ".env.example",
+        ]
+        for target in scan_roots:
+            if not target.exists():
+                continue
+            files = [target] if target.is_file() else [
+                p for p in target.rglob("*")
+                if p.is_file() and p.suffix in {".kt", ".java", ".kts", ".xml"}
+            ]
+            for src in files:
+                text = src.read_text(encoding="utf-8", errors="ignore")
+                self.assertNotRegex(
+                    text,
+                    r"freellmapi-[0-9a-f]{16,}",
+                    f"Ditemukan token API hardcoded pada {src.relative_to(REPO_ROOT)}",
+                )
 
 
 if __name__ == "__main__":

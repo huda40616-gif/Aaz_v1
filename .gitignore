@@ -1,8 +1,11 @@
-<<<<<<< HEAD
+# Android / Gradle / IDE build outputs and caches
 *.iml
 .gradle
+**/.gradle/
 .kotlin
 /local.properties
+local.properties
+android-app/local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -11,30 +14,33 @@
 /.idea/assetWizardSettings.xml
 .DS_Store
 /build
+build/
+app/build/
+android-app/build/
+android-app/app/build/
 /captures
 .externalNativeBuild
 .cxx
-local.properties
-.env
-debug.keystore
 .android-preview/
-=======
+dist/
+*.aab
+*.apk
+!apk-distribution/app-debug.apk
+
 # Credentials and secrets
 .env
 .env.*
-*secret*
-*credential*
-*token*
-*api-key*
-*apikey*
+!.env.example
+freellmapi-secret-plan.json
+opencode.json*
+debug.keystore
+*.keystore
+*.jks
+!debug.keystore.base64
 *.pem
 *.key
 *.p12
 *.pfx
-*.keystore
-
-# OpenCode configuration may contain API keys
-opencode.json*
 
 # Model files
 *.gguf
@@ -43,21 +49,13 @@ opencode.json*
 *.pt
 *.pth
 
-# Dependencies and caches
+# Python / Node dependencies and caches
 node_modules/
 .venv/
 venv/
 __pycache__/
 .pytest_cache/
 .cache/
-
-# Build artifacts
-dist/
-build/
-*.apk
-*.aab
-**/.gradle/
-android-app/local.properties
 
 # Runtime data
 logs/
@@ -72,4 +70,3 @@ outputs/f11-test-run.log
 *.sqlite
 *.sqlite3
 *.db
->>>>>>> a431c6c (Add AAZ Android read-only dashboard and IPC)

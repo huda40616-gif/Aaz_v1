@@ -57,7 +57,8 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 private const val LOCAL_FREELLMAPI_URL = "http://127.0.0.1:3001/v1/chat/completions"
-private const val LOCAL_FREELLMAPI_KEY = "freellmapi-f36420d23e55c67f589450496b45209e686eecbf88e05229"
+private val LOCAL_FREELLMAPI_KEY: String
+    get() = System.getenv("FREELLMAPI_API_KEY")?.trim().orEmpty()
 private const val LOCAL_FREELLMAPI_MODEL = "nvidia/nemotron-3.5-lightning:free"
 
 enum class BridgeEventType {
@@ -297,7 +298,9 @@ object LocalFreeLlmClient {
                 connectTimeout = 10_000
                 readTimeout = 30_000
                 doOutput = true
-                setRequestProperty("Authorization", "Bearer $LOCAL_FREELLMAPI_KEY")
+                if (LOCAL_FREELLMAPI_KEY.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $LOCAL_FREELLMAPI_KEY")
+                }
                 setRequestProperty("Content-Type", "application/json")
             }
 

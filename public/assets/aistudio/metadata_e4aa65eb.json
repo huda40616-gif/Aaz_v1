@@ -1,0 +1,6 @@
+{
+  "name": "Agentic AI studio",
+  "description": "Aplikasi Android Agentic AI studio (org.agenticai.zero) terintegrasi dengan orkestrator Python bridge_daemon.py melalui IPC atomik di /storage/emulated/0/guided_bridge/",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

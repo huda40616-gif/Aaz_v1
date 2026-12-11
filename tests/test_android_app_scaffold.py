@@ -11,22 +11,24 @@ from pathlib import Path
 class TestAndroidAppScaffold(unittest.TestCase):
     """Test that the Android app scaffold is properly configured."""
 
-    def test_gradle_kts_exists(self):
-        """build.gradle.kts must exist at the android-app root."""
-        # Resolve path relative to test file location
+    @classmethod
+    def setUpClass(cls):
+        # Resolve from test file location: tests/ -> project root -> android-app/app/
         test_dir = Path(__file__).resolve().parent
-        android_app = test_dir.parent.parent / "android-app"
-        gradle_path = android_app / "build.gradle.kts"
+        project_root = test_dir.parent.parent
+        cls.android_app = project_root / "android-app" / "app"
+
+    def test_gradle_kts_exists(self):
+        """build.gradle.kts must exist at the android-app/app root."""
+        gradle_path = self.android_app / "build.gradle.kts"
         self.assertTrue(
             gradle_path.exists(),
-            f"android-app/build.gradle.kts not found at {gradle_path}",
+            f"android-app/app/build.gradle.kts not found at {gradle_path}",
         )
 
     def test_manifest_exists(self):
         """AndroidManifest.xml must exist."""
-        test_dir = Path(__file__).resolve().parent
-        android_app = test_dir.parent.parent / "android-app"
-        manifest_path = android_app / "src/main/AndroidManifest.xml"
+        manifest_path = self.android_app / "src/main/AndroidManifest.xml"
         self.assertTrue(
             manifest_path.exists(),
             f"AndroidManifest.xml not found at {manifest_path}",
@@ -34,9 +36,7 @@ class TestAndroidAppScaffold(unittest.TestCase):
 
     def test_java_source_files_exist(self):
         """Required Java data source files must exist."""
-        test_dir = Path(__file__).resolve().parent
-        android_app = test_dir.parent.parent / "android-app"
-        data_dir = android_app / "src/main/java/org/agenticai/zero/data"
+        data_dir = self.android_app / "src/main/java/org/agenticai/zero/data"
         required_files = [
             "RuntimeSnapshot.java",
             "SnapshotDataSource.java",
@@ -54,9 +54,7 @@ class TestAndroidAppScaffold(unittest.TestCase):
 
     def test_android_resources_exist(self):
         """Basic Android resource files must exist."""
-        test_dir = Path(__file__).resolve().parent
-        android_app = test_dir.parent.parent / "android-app"
-        res_dir = android_app / "src/main/res"
+        res_dir = self.android_app / "src/main/res"
         self.assertTrue(
             (res_dir / "layout").exists(),
             "res/layout directory not found",

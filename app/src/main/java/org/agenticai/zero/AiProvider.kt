@@ -29,7 +29,8 @@ data class AiProviderConfig(
     val endpoint: String = DEFAULT_ENDPOINT,
     val llamaFallbackEndpoint: String = DEFAULT_LLAMA_FALLBACK_ENDPOINT,
     val enableOfflineLlamaFallback: Boolean = true,
-    val apiKey: String = BuildConfig.FREELLMAPI_API_KEY,
+    // Hanya dari input Owner -> Secret Vault; tidak ada default tertanam APK.
+    val apiKey: String = "",
     val customHeadersRaw: String = "",
     val model: String = DEFAULT_MODEL,
     val connectTimeoutMs: Int = 15_000,
@@ -66,6 +67,39 @@ data class AiProviderConfig(
         const val DEFAULT_MODEL = "auto"
         const val LEGACY_FREE_MODEL = "nvidia/nemotron-3.5-lightning:free"
     }
+}
+
+/**
+ * Pemilihan timeout HTTP untuk panggilan AI.
+ *
+ * Model lokal di tablet (llama.cpp di belakang FreeLLMAPI, keduanya loopback)
+ * bisa butuh jauh lebih lama dari 30-60 detik untuk satu jawaban, jadi
+ * endpoint localhost diberi read timeout minimal 300 detik dan connect
+ * timeout 10 detik. Endpoint non-lokal memakai nilai konfigurasi apa adanya.
+ */
+object AiTimeouts {
+    const val LOCAL_CONNECT_TIMEOUT_MS = 10_000
+    const val LOCAL_READ_TIMEOUT_MS = 300_000
+
+    private val LOCAL_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
+
+    fun isLocalhostUrl(url: String): Boolean {
+        val host = runCatching { URL(url.trim()).host }.getOrNull()
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+        return host in LOCAL_HOSTS
+    }
+
+    fun effectiveConnectTimeoutMs(config: AiProviderConfig, url: String): Int =
+        if (isLocalhostUrl(url)) LOCAL_CONNECT_TIMEOUT_MS else config.connectTimeoutMs
+
+    fun effectiveReadTimeoutMs(config: AiProviderConfig, url: String): Int =
+        if (isLocalhostUrl(url)) {
+            maxOf(config.readTimeoutMs, LOCAL_READ_TIMEOUT_MS)
+        } else {
+            config.readTimeoutMs
+        }
 }
 
 data class AiCompletionRequest(
@@ -156,8 +190,8 @@ class OpenAiCompatibleHttpProvider(
         val connection = try {
             (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = request.config.connectTimeoutMs
-                readTimeout = request.config.readTimeoutMs
+                connectTimeout = AiTimeouts.effectiveConnectTimeoutMs(request.config, resolvedUrl)
+                readTimeout = AiTimeouts.effectiveReadTimeoutMs(request.config, resolvedUrl)
                 doInput = true
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
@@ -201,10 +235,8 @@ class OpenAiCompatibleHttpProvider(
                 if (statusCode == 401 || statusCode == 403) {
                     val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
-                    val keyHint = if (request.config.apiKey.isBlank() ||
-                        request.config.apiKey == "MY_FREELLMAPI_API_KEY"
-                    ) {
-                        " Pastikan FREELLMAPI_API_KEY sudah diisi di brankas terenkripsi atau Secrets."
+                    val keyHint = if (request.config.apiKey.isBlank()) {
+                        " Isi API key FreeLLMAPI di pengaturan Penyedia AI (tersimpan terenkripsi di perangkat)."
                     } else {
                         ""
                     }
@@ -221,6 +253,14 @@ class OpenAiCompatibleHttpProvider(
                 }
                 if (statusCode != HttpURLConnection.HTTP_OK) {
                     val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
+                    if (statusCode == 503 && FreeLlmSetup.isNoProviderKeyError(detail)) {
+                        // Jujur + bisa ditindaklanjuti Owner, bukan error mentah.
+                        throw AiProviderException.ServiceUnavailable(
+                            FreeLlmSetup.friendlyNoProviderKeyMessage(
+                                "Status HTTP 503 dari $resolvedUrl: $detail"
+                            )
+                        )
+                    }
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
                     throw AiProviderException.ServiceUnavailable(
                         "Status HTTP $statusCode dari $resolvedUrl$suffix."
@@ -382,9 +422,21 @@ class FirebaseRequiredPlaceholderProvider(
         val taskLine = extractSectionValue(request.userPrompt, "Tugas saat ini:")
         val prevLine = extractSectionValue(request.userPrompt, "Hasil langkah sebelumnya:")
 
+        // Error 503/no provider key: tampilkan penjelasan + langkah setup,
+        // bukan "Respons Contoh" mentah. Ini tetap kegagalan yang jujur,
+        // bukan jawaban AI dan bukan keberhasilan simulasi.
+        if (FreeLlmSetup.isNoProviderKeyError(failureReason)) {
+            val reason = failureReason.orEmpty().trim()
+            return if (reason.startsWith("AI belum bisa menjawab")) {
+                reason
+            } else {
+                FreeLlmSetup.friendlyNoProviderKeyMessage(reason)
+            }
+        }
+
         return buildString {
             if (!failureReason.isNullOrBlank()) {
-                appendLine("[Respons Contoh - Gagal memanggil endpoint AI langsung]")
+                appendLine("[AI belum menjawab - Gagal memanggil endpoint AI langsung]")
                 appendLine("Alasan kegagalan: ${SecretRedactor.redact(failureReason)}")
             } else {
                 appendLine("[Respons Contoh - Mode simulasi lokal]")
@@ -401,8 +453,12 @@ class FirebaseRequiredPlaceholderProvider(
                 appendLine("Konteks sebelumnya diringkas dan dilanjutkan ke tahap ini.")
             }
             append(
-                "Catatan: Pastikan layanan FreeLLMAPI lokal aktif di http://127.0.0.1:3001/v1/chat/completions " +
-                    "atau fallback offline llama.cpp di http://127.0.0.1:8080/v1/chat/completions."
+                "Catatan: Pastikan FreeLLMAPI berjalan di Termux, lalu buka " +
+                    "dashboard ${FreeLlmSetup.DASHBOARD_URL} untuk menambah API key " +
+                    "provider gratis (menu Providers/API Keys), atau daftarkan " +
+                    "llama.cpp lokal sebagai Custom provider (Basis URL " +
+                    "http://127.0.0.1:8080/v1, model qwen2.5-3b-local, " +
+                    "kunci API isi \"local\")."
             )
         }.trim()
     }
@@ -455,11 +511,12 @@ class SwappableAiProviderRegistry(
                         val llamaAttempt = runCatching {
                             httpProvider.generate(
                                 request.copy(
+                                    // Timeout tidak dipersempit di sini: model lokal
+                                    // butuh waktu lama, AiTimeouts yang memutuskan
+                                    // berdasarkan host endpoint.
                                     config = request.config.copy(
                                         endpoint = llamaEndpoint,
-                                        apiKey = "",
-                                        connectTimeoutMs = minOf(request.config.connectTimeoutMs, 5_000),
-                                        readTimeoutMs = minOf(request.config.readTimeoutMs, 30_000)
+                                        apiKey = ""
                                     )
                                 )
                             )

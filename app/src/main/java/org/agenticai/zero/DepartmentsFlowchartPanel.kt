@@ -224,11 +224,11 @@ internal fun buildDepartmentRuntimeLanguageLogs(state: AgenticStudioUiState): Li
     items += RuntimeLangLogItem(
         id = "lang-python",
         timeLabel = if (state.controlServerReachable) "ONLINE" else "TERMUX",
-        stageTag = "PYTHON · asyncio & self_management",
+        stageTag = "PYTHON · Gateway v1 (Bearer)",
         message = if (state.controlServerReachable) {
-            "self_management.control_server & Watchdog aktif di 127.0.0.1:3002 (auto-heal loop)."
+            "Gateway AAZ v1 aktif di 127.0.0.1:3002 (tugas, approval, audit, perangkat)."
         } else {
-            "Watchdog Android aktif; jalankan python3 -m self_management.control_server di Termux untuk daemon penuh."
+            "Gateway belum terhubung; jalankan gateway di Termux (mis. aaz-on), lalu periksa layanan."
         },
         isActive = opsWorking || state.watchdogRunning
     )

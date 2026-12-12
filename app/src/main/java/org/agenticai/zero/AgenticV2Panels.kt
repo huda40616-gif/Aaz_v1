@@ -1,5 +1,8 @@
 package org.agenticai.zero
 
+import android.content.Intent
+import android.net.Uri
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,14 +28,22 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
 import org.agenticai.zero.ui.theme.StudioBlueBright
 import org.agenticai.zero.ui.theme.StudioBlueMain
@@ -115,7 +126,7 @@ fun ServicesAndAutoHealPanel(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Alur Pemulihan Aman: Health Monitor -> Self Repair -> Backup -> Working Copy -> Test -> Commit/Rollback",
+                    text = "Status nyata dari probe: Gateway v1 (3002) · FreeLLMAPI (3001) · llama.cpp (8080). Pemulihan layanan oleh Owner di Termux.",
                     color = StudioBlueBright,
                     fontSize = 11.sp,
                     fontFamily = JetBrainsMonoFontFamily,
@@ -131,10 +142,14 @@ fun ServicesAndAutoHealPanel(
             }
         }
 
+        GatewayStatusCard(state = state)
+
         RuntimeGatewayCard(
             state = state,
             onSelectTarget = onSelectGatewayTarget
         )
+
+        FreeLlmSetupPanel()
 
         state.services.forEach { svc ->
             Column(
@@ -187,6 +202,52 @@ fun ServicesAndAutoHealPanel(
         }
 
         Text(
+            text = "Riwayat Tugas Gateway",
+            color = StudioTextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (state.taskHistory.isEmpty()) {
+            Text(
+                text = "Belum ada tugas gateway tercatat. Jalankan tujuan di Studio; tugas Zero/Multi didaftarkan ke gateway dan riwayatnya tersimpan di perangkat.",
+                color = StudioTextSecondary,
+                fontSize = 12.sp
+            )
+        } else {
+            state.taskHistory.take(15).forEach { item ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioPanelElevated)
+                        .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                        .testTag("gateway_task_history_${item.taskId.take(8)}"),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "${item.status} · ${item.department} · ${item.mode} · ${item.taskId.take(8)}",
+                        color = StudioBlueBright,
+                        fontSize = 11.sp,
+                        fontFamily = JetBrainsMonoFontFamily
+                    )
+                    Text(
+                        text = SecretRedactor.redact(item.goal),
+                        color = StudioTextPrimary,
+                        fontSize = 12.sp
+                    )
+                    if (item.summary.isNotBlank()) {
+                        Text(
+                            text = SecretRedactor.redact(item.summary),
+                            color = StudioTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Text(
             text = stringResource(R.string.section_redacted_audit),
             color = StudioTextPrimary,
             fontSize = 14.sp,
@@ -222,6 +283,172 @@ fun ServicesAndAutoHealPanel(
                     )
                 }
             }
+        }
+    }
+}
+
+
+/**
+ * Panel setup AI di Studio: jalan pintas ke dashboard FreeLLMAPI lokal
+ * untuk menambah API key provider gratis, plus cek status sederhana.
+ * Tanpa key itu chat gagal error 503; panel ini tidak menyimpan key.
+ */
+@Composable
+fun FreeLlmSetupPanel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    var aiStatus by remember {
+        mutableStateOf("Status AI: belum dicek. Ketuk \"Cek Status AI\".")
+    }
+    var checking by remember { mutableStateOf(false) }
+    var checkRequest by remember { mutableStateOf(0) }
+    LaunchedEffect(checkRequest) {
+        if (checkRequest > 0) {
+            aiStatus = withContext(Dispatchers.IO) {
+                FreeLlmSetup.checkStatusBlocking()
+            }
+            checking = false
+        }
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StudioPanelElevated)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+            .padding(12.dp)
+            .testTag("freellm_setup_panel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Setup AI (FreeLLMAPI)",
+            color = StudioTextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = FreeLlmSetup.INSTRUCTIONS,
+            color = StudioTextSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse(FreeLlmSetup.DASHBOARD_URL)
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure {
+                        aiStatus = "Browser tidak bisa dibuka. Buka manual: " +
+                            FreeLlmSetup.DASHBOARD_URL
+                    }
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_freellm_dashboard_button"),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StudioBlueMain,
+                    contentColor = StudioTextPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Buka Dashboard FreeLLMAPI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    checking = true
+                    aiStatus = "Status AI: sedang memeriksa FreeLLMAPI..."
+                    checkRequest += 1
+                },
+                enabled = !checking,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("check_ai_status_button"),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = if (checking) "Memeriksa..." else "Cek Status AI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Text(
+            text = aiStatus,
+            color = StudioTextPrimary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.testTag("ai_status_text")
+        )
+    }
+}
+
+/** Panel status Gateway/FreeLLMAPI/llama/model/perangkat dari probe nyata. */
+@Composable
+private fun GatewayStatusCard(
+    state: AgenticStudioUiState,
+    modifier: Modifier = Modifier
+) {
+    val panel = state.gatewayPanel
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StudioPanelElevated)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+            .padding(12.dp)
+            .testTag("gateway_status_card"),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(
+            text = "Gateway & Perangkat",
+            color = StudioTextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "Gateway v1 (3002): ${panel.gatewayLabel} · FreeLLMAPI (3001): " +
+                "${panel.freeLlmLabel} · llama.cpp (8080): ${panel.llamaLabel}",
+            color = StudioBlueBright,
+            fontSize = 12.sp,
+            fontFamily = JetBrainsMonoFontFamily,
+            lineHeight = 17.sp
+        )
+        Text(
+            text = "Model: ${panel.modelLabel} · Approval menunggu: ${panel.pendingApprovals}" +
+                if (panel.lastTaskLabel.isNotBlank()) " · ${panel.lastTaskLabel}" else "",
+            color = StudioTextPrimary,
+            fontSize = 12.sp
+        )
+        Text(
+            text = SecretRedactor.redact(panel.gatewayDetail),
+            color = StudioTextSecondary,
+            fontSize = 12.sp
+        )
+        Text(
+            text = (if (panel.deviceRegistered) "Perangkat: TERDAFTAR. " else "Perangkat: BELUM terdaftar. ") +
+                SecretRedactor.redact(panel.deviceDetail),
+            color = if (panel.deviceRegistered) StudioTextPrimary else StudioDangerSoft,
+            fontSize = 12.sp,
+            modifier = Modifier.testTag("gateway_device_status_text")
+        )
+        val notice = state.gatewayNotice
+        if (!notice.isNullOrBlank()) {
+            Text(
+                text = SecretRedactor.redact(notice),
+                color = StudioDangerSoft,
+                fontSize = 12.sp,
+                modifier = Modifier.testTag("gateway_notice_text")
+            )
         }
     }
 }
@@ -370,6 +597,7 @@ fun DeleteApprovalGatePanel(
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
     onExecuteApproved: (String) -> Unit,
+    onDecideGatewayApproval: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -397,7 +625,7 @@ fun DeleteApprovalGatePanel(
                 .padding(10.dp)
         ) {
             Text(
-                text = "Aturan Keras: Agen dilarang menghapus berkas, folder, atau data secara otomatis. Setiap usulan ditahan pada status PENDING_OWNER_APPROVAL hingga Owner menyetujui.",
+                text = "Aturan Keras: Agen dilarang menghapus berkas, folder, atau data secara otomatis. Usulan masuk gateway sebagai task WAITING_APPROVAL; gateway tidak mengeksekusi penghapusan bahkan setelah disetujui.",
                 color = StudioDangerSoft,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
@@ -449,6 +677,86 @@ fun DeleteApprovalGatePanel(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
+            }
+        }
+
+
+        Text(
+            text = "Approval Center (Gateway)",
+            color = StudioTextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        if (state.gatewayApprovals.isEmpty()) {
+            Text(
+                text = "Tidak ada approval gateway yang menunggu. Periksa Layanan untuk menyegarkan dari gateway.",
+                color = StudioTextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.testTag("empty_gateway_approvals_text")
+            )
+        } else {
+            state.gatewayApprovals.forEach { approval ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(StudioDangerBg)
+                        .border(1.dp, StudioDangerBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                        .testTag("gateway_approval_card_${approval.id.take(8)}"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${approval.actionType} \u00b7 risiko ${approval.risk} \u00b7 Rp${approval.costIdr}",
+                        color = StudioTextPrimary,
+                        fontSize = 13.sp,
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (approval.targetPath.isNotBlank()) {
+                        Text(
+                            text = "Target: ${SecretRedactor.redact(approval.targetPath)}",
+                            color = StudioTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Text(
+                        text = SecretRedactor.redact(approval.reason),
+                        color = StudioTextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onDecideGatewayApproval(approval.id, false) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("reject_gateway_approval_${approval.id.take(8)}"),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, StudioDangerBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioDangerSoft),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(text = stringResource(R.string.action_reject), fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { onDecideGatewayApproval(approval.id, true) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("approve_gateway_approval_${approval.id.take(8)}"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = StudioBlueMain,
+                                contentColor = StudioTextPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(text = stringResource(R.string.action_approve), fontSize = 12.sp)
+                        }
+                    }
+                }
             }
         }
 

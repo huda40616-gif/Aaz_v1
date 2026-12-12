@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
+import os
 import threading
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import pathlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -29,9 +32,24 @@ class AazControlServer:
         repo_root: Path | str | None = None,
         store: SelfManagementStore | None = None,
         repair_engine: SelfRepairEngine | None = None,
+        token: str | None = None,
     ) -> None:
         if host not in {"127.0.0.1", "localhost"}:
             raise ValueError("AazControlServer hanya boleh mengikat ke alamat loopback (127.0.0.1).")
+        # Fail-closed: token lokal wajib, sama seperti gateway v1.
+        # Sumber: argumen eksplisit (test) > env AAZ_GATEWAY_TOKEN >
+        # file ~/.aaz-gateway-token milik Owner. Tanpa token: menolak start.
+        if token is None:
+            token = os.environ.get("AAZ_GATEWAY_TOKEN", "")
+        if not token:
+            token_file = pathlib.Path.home() / ".aaz-gateway-token"
+            if token_file.is_file():
+                token = token_file.read_text(encoding="utf-8").strip()
+        if not token or len(token) < 16:
+            raise ValueError(
+                "AAZ_GATEWAY_TOKEN wajib disetel (minimal 16 karakter); "
+                "control server v2 menolak start tanpa token.")
+        self._token = token
         self.host = host
         self.port = port
         self.repo_root = Path(repo_root or Path(__file__).resolve().parent.parent).resolve()
@@ -42,7 +60,14 @@ class AazControlServer:
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
-    def handle_get(self, path: str) -> tuple[int, dict[str, Any]]:
+    def _authorized(self, header: str | None) -> bool:
+        if not header or not header.startswith("Bearer "):
+            return False
+        return hmac.compare_digest(header[len("Bearer "):], self._token)
+
+    def handle_get(self, path: str, auth_header: str | None = None) -> tuple[int, dict[str, Any]]:
+        if not self._authorized(auth_header):
+            return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Autentikasi token lokal diperlukan."}
         clean = urlparse(path).path.rstrip("/") or "/"
         if clean == "/v2/health":
             services = [asdict(s) for s in self.store.list_service_health()]
@@ -98,7 +123,10 @@ class AazControlServer:
             }
         return HTTPStatus.NOT_FOUND, {"ok": False, "error": "Endpoint tidak ditemukan."}
 
-    def handle_post(self, path: str, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def handle_post(self, path: str, body: dict[str, Any],
+                    auth_header: str | None = None) -> tuple[int, dict[str, Any]]:
+        if not self._authorized(auth_header):
+            return HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "Autentikasi token lokal diperlukan."}
         clean = urlparse(path).path.rstrip("/") or "/"
         if clean == "/v2/heal":
             snapshot = self.repair_engine.ensure_primary_healthy_or_heal()
@@ -136,7 +164,8 @@ class AazControlServer:
         if len(parts) == 5 and parts[:3] == ["v2", "approvals", "delete"]:
             req_id = parts[3]
             action = parts[4]
-            owner_id = str(body.get("owner_id", "owner"))
+            # owner_id dari body tidak pernah dipercaya; token adalah batas auth.
+            owner_id = "owner"
             try:
                 if action == "approve":
                     rec = self.delete_gate.approve_delete(req_id, owner_id=owner_id)
@@ -177,7 +206,7 @@ class AazControlServer:
                 self.wfile.write(raw)
 
             def do_GET(self) -> None:  # noqa: N802
-                code, payload = parent.handle_get(self.path)
+                code, payload = parent.handle_get(self.path, self.headers.get("Authorization"))
                 self._send_json(code, payload)
 
             def do_POST(self) -> None:  # noqa: N802
@@ -193,7 +222,7 @@ class AazControlServer:
                 except (UnicodeDecodeError, json.JSONDecodeError):
                     self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "JSON tidak valid."})
                     return
-                code, payload = parent.handle_post(self.path, data)
+                code, payload = parent.handle_post(self.path, data, self.headers.get("Authorization"))
                 self._send_json(code, payload)
 
         self._httpd = ThreadingHTTPServer((self.host, self.port), Handler)

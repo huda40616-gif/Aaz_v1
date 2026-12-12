@@ -39,4 +39,6 @@
     <string name="provider_dialog_title">Pengaturan penyedia AI (kredensial terenkripsi)</string>
     <string name="provider_notice_firebase">Menampilkan respons contoh karena endpoint AI langsung belum dapat dihubungi.</string>
     <string name="hint_goal">Tulis tujuan yang ingin dijalankan (Enter mengirim, Shift+Enter baris baru)...</string>
+    <string name="aaz_device_control_label">AAZ Device Control</string>
+    <string name="aaz_device_control_description">Memungkinkan Agentic AI Zero membaca isi layar dan menjalankan aksi perangkat (ketuk, geser, ketik, buka aplikasi) yang sudah disetujui Owner lewat gateway lokal. Aktifkan hanya bila kamu ingin AAZ mengendalikan perangkat ini; matikan kapan saja dari Setelan Aksesibilitas.</string>
 </resources>

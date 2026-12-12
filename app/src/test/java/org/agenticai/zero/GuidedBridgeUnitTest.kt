@@ -262,7 +262,10 @@ class GuidedBridgeUnitTest {
             val stateOk = viewModel.uiState.value
             assertFalse(stateOk.isRunning)
             assertEquals("Jawaban asli dari server lokal", stateOk.resultText)
-            assertNull(stateOk.usedFallbackNotice)
+            // Tanpa token gateway, chat biasa lanjut langsung TAPI ditandai
+            // jelas sebagai fallback tanpa governance gateway.
+            assertTrue(stateOk.usedFallbackNotice?.contains("tanpa governance gateway") == true)
+            assertTrue(stateOk.gatewayNotice?.contains("LANGSUNG ke FreeLLMAPI") == true)
             assertFalse(stateOk.resultText.contains("Respons Contoh"))
             assertFalse(stateOk.logs.any { it.message.contains("Respons Contoh", ignoreCase = true) })
             assertEquals("Bearer test-bearer-token", receivedAuthHeaders.single())
@@ -284,10 +287,34 @@ class GuidedBridgeUnitTest {
             advanceUntilIdle()
 
             val stateErr = viewModel.uiState.value
-            assertTrue(stateErr.resultText.contains("[Respons Contoh"))
+            assertTrue(stateErr.resultText.contains("[AI belum menjawab"))
             assertTrue(stateErr.resultText.contains("502"))
             assertTrue(stateErr.usedFallbackNotice?.contains("502") == true)
             assertTrue(stateErr.logs.any { it.isError && it.message.contains("502") })
+
+            // Error 503 FreeLLMAPI tanpa provider key harus menampilkan
+            // petunjuk setup yang jelas, bukan "Respons Contoh" mentah.
+            val noKeyDetail =
+                "No candidate model has a configured, usable provider key. " +
+                    "Add provider API keys in the dashboard."
+            assertTrue(FreeLlmSetup.isNoProviderKeyError(noKeyDetail))
+            val friendly = FreeLlmSetup.friendlyNoProviderKeyMessage(
+                "Status HTTP 503 dari http://127.0.0.1:3001/v1/chat/completions: $noKeyDetail"
+            )
+            assertTrue(friendly.contains("AI belum bisa menjawab"))
+            assertTrue(friendly.contains("Buka Dashboard FreeLLMAPI"))
+            assertTrue(friendly.contains("http://127.0.0.1:3001"))
+            assertFalse(friendly.contains("[Respons Contoh"))
+            val placeholder = FirebaseRequiredPlaceholderProvider(simulatedDelayMs = 0L).generateSampleResponse(
+                AiCompletionRequest(
+                    systemPrompt = "",
+                    userPrompt = "Uji error 503 tanpa provider key",
+                    expectJson = false,
+                    config = defaultConfig
+                ),
+                failureReason = friendly
+            )
+            assertEquals(friendly, placeholder)
         } finally {
             server.stop(0)
             Dispatchers.resetMain()

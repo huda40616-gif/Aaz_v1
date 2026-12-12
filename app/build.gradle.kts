@@ -4,7 +4,6 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
@@ -62,7 +61,8 @@ android {
   }
   buildFeatures {
     compose = true
-    buildConfig = true
+    // BuildConfig dimatikan: tidak ada secret/nilai .env yang boleh tertanam di APK.
+    buildConfig = false
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -78,13 +78,9 @@ android {
   }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
+// Secrets Gradle Plugin SENGAJA tidak dipakai: kredensial hanya dari input
+// Owner saat runtime dan disimpan di Secret Vault terenkripsi, tidak pernah
+// dibaca dari .env atau ditanam ke APK/BuildConfig.
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
@@ -146,3 +142,4 @@ dependencies {
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+

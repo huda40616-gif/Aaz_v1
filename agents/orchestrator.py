@@ -65,8 +65,8 @@ class AgentTimeoutError(TimeoutError):
 class OrchestratorConfig:
     max_steps: int = 8
     max_iterations: int = 8
-    timeout_seconds: int = 90
-    per_agent_timeout_seconds: int = 45
+    timeout_seconds: int = 1800  # multi-agent lokal berurutan
+    per_agent_timeout_seconds: int = 300  # inferensi lokal lambat
     max_retries: int = 1
     max_active_agents: int = 1
     max_messages: int = 32
@@ -77,9 +77,9 @@ class OrchestratorConfig:
             raise ValueError("max_steps harus antara 1 dan 8.")
         if not 1 <= self.max_iterations <= 20:
             raise ValueError("max_iterations harus antara 1 dan 20.")
-        if not 1 <= self.timeout_seconds <= 600:
+        if not 1 <= self.timeout_seconds <= 3600:
             raise ValueError("timeout_seconds tidak valid.")
-        if not 1 <= self.per_agent_timeout_seconds <= 300:
+        if not 1 <= self.per_agent_timeout_seconds <= 900:
             raise ValueError("per_agent_timeout_seconds tidak valid.")
         if not 0 <= self.max_retries <= 3:
             raise ValueError("max_retries tidak valid.")

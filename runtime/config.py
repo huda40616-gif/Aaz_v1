@@ -15,10 +15,10 @@ class ConfigError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    provider: str = "llama_cpp"
+    provider: str = "freellmapi"
     base_url: str = "http://127.0.0.1:3001/v1"
     local_base_url: str = "http://127.0.0.1:8080"
-    timeout_seconds: int = 30
+    timeout_seconds: int = 300
     max_iterations: int = 5
     log_level: str = "INFO"
     workspace: Path = PROJECT_ROOT / "workspace"
@@ -27,7 +27,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        provider = os.getenv("AAZ_PROVIDER", "llama_cpp").lower()
+        provider = os.getenv("AAZ_PROVIDER", "freellmapi").lower()
 
         if provider not in {"freellmapi", "llama_cpp"}:
             raise ConfigError("Provider tidak dikenal.")
@@ -54,13 +54,13 @@ class Settings:
             ).rstrip("/")
 
         try:
-            timeout = int(os.getenv("AAZ_TIMEOUT_SECONDS", "30"))
+            timeout = int(os.getenv("AAZ_TIMEOUT_SECONDS", "300"))
             iterations = int(os.getenv("AAZ_MAX_ITERATIONS", "5"))
         except ValueError:
             raise ConfigError("Timeout dan iterasi harus berupa angka.") from None
 
-        if not 1 <= timeout <= 120:
-            raise ConfigError("Timeout harus antara 1 dan 120 detik.")
+        if not 1 <= timeout <= 3600:
+            raise ConfigError("Timeout harus antara 1 dan 3600 detik.")
 
         if not 1 <= iterations <= 20:
             raise ConfigError("Iterasi harus antara 1 dan 20.")

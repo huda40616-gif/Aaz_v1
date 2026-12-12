@@ -177,3 +177,4 @@ val aazCiDiagnostics = tasks.register("aazCiDiagnostics") {
 }
 tasks.matching { it.name == "lintDebug" || it.name == "testDebugUnitTest" }
   .configureEach { finalizedBy(aazCiDiagnostics) }
+

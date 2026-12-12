@@ -28,7 +28,8 @@ class GuidedBridgeViewModel(
         crushAdapter = AazCrushAdapter(ioDispatcher = ioDispatcher),
         openCodeAdapter = AazOpenCodeAdapter(ioDispatcher = ioDispatcher),
         ioDispatcher = ioDispatcher
-    )
+    ),
+    private val gatewayClientOverride: AazGatewayV1Client? = null
 ) : ViewModel() {
 
     private val orchestrator = AgenticOrchestrator(runtimeGateway)
@@ -36,7 +37,16 @@ class GuidedBridgeViewModel(
     val uiState: StateFlow<AgenticStudioUiState> = _uiState.asStateFlow()
 
     private var secretVault: SecretVault? = null
+    private var persistence: StudioPersistence? = null
     private var approvalRepository: ApprovalRepository? = initialApprovalRepository
+
+    /** Klien gateway v1; token selalu dibaca segar dari Secret Vault. */
+    private fun gatewayClient(): AazGatewayV1Client =
+        gatewayClientOverride ?: AazGatewayV1Client(
+            tokenProvider = { secretVault?.loadGatewayToken().orEmpty() },
+            ioDispatcher = ioDispatcher
+        )
+
     private var healthMonitor: HealthMonitor? = null
     private var healthCollectJob: Job? = null
     private var timerJob: Job? = null
@@ -45,7 +55,6 @@ class GuidedBridgeViewModel(
     private var runStartedEpochMs: Long = 0L
     private var eventOffsetLines: Int = 0
     private var baselineResponseStamp: String = ""
-    private var lastAutoHealAttemptEpochMs: Long = 0L
 
     init {
         initialApprovalRepository?.let { syncApprovalsFromSqlite(it) }
@@ -53,7 +62,8 @@ class GuidedBridgeViewModel(
 
     fun attachSecretVault(vault: SecretVault) {
         secretVault = vault
-        val savedKey = vault.loadApiKey(BuildConfig.FREELLMAPI_API_KEY)
+        // API key hanya dari Secret Vault (input Owner), tidak ada default APK.
+        val savedKey = vault.loadApiKey()
         if (savedKey.isNotBlank() && savedKey != _uiState.value.providerConfig.apiKey) {
             _uiState.update { state ->
                 state.copy(providerConfig = state.providerConfig.copy(apiKey = savedKey))
@@ -61,25 +71,54 @@ class GuidedBridgeViewModel(
         }
     }
 
+    /**
+     * Muat konfigurasi non-secret, mode, dan riwayat tugas gateway dari
+     * penyimpanan privat agar bertahan melewati restart. API key digabung
+     * dari Secret Vault, tidak pernah dari file konfigurasi ini.
+     */
+    fun attachPersistence(context: Context) {
+        val store = StudioPersistence(context)
+        persistence = store
+        val savedConfig = store.loadProviderConfig()
+        val savedMode = store.loadMode()
+        val savedHistory = store.loadTaskHistory()
+        _uiState.update { state ->
+            state.copy(
+                providerConfig = savedConfig?.copy(apiKey = state.providerConfig.apiKey)
+                    ?: state.providerConfig,
+                mode = savedMode ?: state.mode,
+                taskHistory = savedHistory
+            )
+        }
+    }
+
+    private fun persistConfigAndMode() {
+        val state = _uiState.value
+        persistence?.saveProviderConfig(state.providerConfig, state.mode)
+    }
+
+    private fun recordTaskHistory(item: GatewayTaskHistoryItem) {
+        val next = (listOf(item) + _uiState.value.taskHistory
+            .filterNot { it.taskId == item.taskId && item.taskId.isNotBlank() })
+            .take(StudioPersistence.MAX_HISTORY)
+        _uiState.update { it.copy(taskHistory = next) }
+        persistence?.saveTaskHistory(next)
+    }
+
     fun attachApprovalRepository(repo: ApprovalRepository) {
         approvalRepository = repo
         syncApprovalsFromSqlite(repo)
     }
 
-    fun startHealthMonitoring(context: Context) {
-        val appContext = context.applicationContext
+    fun startHealthMonitoring(@Suppress("UNUSED_PARAMETER") context: Context) {
         if (healthMonitor != null) return
         val monitor = HealthMonitor(
             scope = viewModelScope,
             baseUrlProvider = { _uiState.value.providerConfig.endpoint },
-            onRecover = {
-                val snapshot = controlClient.fetchBackendSnapshot()
-                if (snapshot.controlReachable) {
-                    controlClient.triggerBackendAutoHeal().isSuccess
-                } else {
-                    TermuxLauncher.startFreeLlmApi(appContext)
-                }
-            },
+            // Tanpa auto-heal otomatis: control server v2 tanpa auth tidak
+            // dijalankan lagi. Owner memulihkan layanan di Termux; aplikasi
+            // hanya melaporkan status nyata dari probe.
+            onRecover = { false },
             ioDispatcher = ioDispatcher
         )
         healthMonitor = monitor
@@ -101,10 +140,17 @@ class GuidedBridgeViewModel(
     }
 
     /**
-     * Memeriksa kesehatan FreeLLMAPI (3001), Control Server (3002), dan llama.cpp (8080),
-     * lalu memicu pemulihan otomatis (auto-heal) tanpa prompt jika FreeLLMAPI sedang turun.
+     * Memeriksa kesehatan nyata Gateway v1 (3002), FreeLLMAPI (3001), dan
+     * llama.cpp (8080): probe langsung + GET /v1/status?probe=1 (Bearer),
+     * antrean approval, dan audit gateway. Tidak ada auto-heal otomatis dan
+     * tidak ada panggilan control server v2; pemulihan layanan oleh Owner
+     * di Termux, aplikasi melaporkan status apa adanya
+     * (HEALTHY/DEGRADED/OFFLINE).
      */
-    fun probeAndAutoHealNow(context: Context? = null, forceAutoHeal: Boolean = false) {
+    fun probeAndAutoHealNow(
+        @Suppress("UNUSED_PARAMETER") context: Context? = null,
+        @Suppress("UNUSED_PARAMETER") forceAutoHeal: Boolean = false
+    ) {
         if (probeJob?.isActive == true) return
         _uiState.update { it.copy(isProbingServices = true) }
 
@@ -112,52 +158,46 @@ class GuidedBridgeViewModel(
             val currentCfg = _uiState.value.providerConfig
             val primaryBase = extractHealthProbeUrl(currentCfg.endpoint)
             val llamaBase = extractHealthProbeUrl(currentCfg.llamaFallbackEndpoint)
+            val client = gatewayClient()
 
             val freeLlmProbe = controlClient.probeEndpoint(
                 serviceId = "freellmapi",
                 label = "FreeLLMAPI (Primary)",
-                urlString = primaryBase
+                urlString = primaryBase,
+                bearerToken = currentCfg.apiKey
             )
             val llamaProbe = controlClient.probeEndpoint(
                 serviceId = "llama_cpp",
                 label = "llama.cpp (Fallback Offline)",
                 urlString = llamaBase
             )
-            val backendSnapshot = controlClient.fetchBackendSnapshot()
-
-            var nextServiceState = if (freeLlmProbe.healthy) ServiceState.ONLINE else ServiceState.OFFLINE
-            var healNote = if (freeLlmProbe.healthy) {
-                "FreeLLMAPI aktif (${freeLlmProbe.latencyMs} md)."
+            val gatewayHealth = client.health()
+            val gatewayReachable = gatewayHealth.isSuccess
+            val statusResult = if (gatewayReachable) client.status(probeProviders = true) else null
+            val gatewayStatus = statusResult?.getOrNull()?.let { AazGatewayV1Client.parseStatus(it) }
+            val statusError = statusResult?.exceptionOrNull()
+            val gatewayApprovals = if (gatewayReachable) {
+                client.pendingApprovals().getOrNull()
+                    ?.let { AazGatewayV1Client.parseApprovals(it) }.orEmpty()
             } else {
-                "FreeLLMAPI tidak terjangkau; memeriksa pemulihan otomatis."
+                emptyList()
+            }
+            val gatewayAudit = if (gatewayReachable) {
+                client.audit(limit = 30).getOrNull()?.let { parseGatewayAudit(it) }.orEmpty()
+            } else {
+                emptyList()
             }
 
-            val nowMs = System.currentTimeMillis()
-            val shouldHeal = !freeLlmProbe.healthy &&
-                _uiState.value.autoHealActive &&
-                (forceAutoHeal || nowMs - lastAutoHealAttemptEpochMs >= AUTO_HEAL_COOLDOWN_MS)
-
-            if (shouldHeal) {
-                lastAutoHealAttemptEpochMs = nowMs
-                nextServiceState = ServiceState.RECOVERING
-                if (backendSnapshot.controlReachable) {
-                    val healResult = controlClient.triggerBackendAutoHeal()
-                    healNote = redactActive(
-                        healResult.getOrElse { "Auto-heal control server gagal: ${it.localizedMessage}" }
-                    )
-                    if (healResult.isSuccess) {
-                        nextServiceState = ServiceState.ONLINE
-                    }
-                } else if (context != null) {
-                    val dispatched = controlClient.dispatchTermuxAutoRecover(context.applicationContext)
-                    healNote = if (dispatched) {
-                        "Sinyal pemulihan Termux dikirim otomatis karena Control Server belum aktif."
-                    } else {
-                        nextServiceState = ServiceState.OFFLINE
-                        "Control Server belum aktif. Jalankan python3 -m self_management.control_server di Termux."
-                    }
-                }
-                approvalRepository?.logAudit(event = "AUTO_HEAL_TRIGGERED", detail = healNote)
+            val nextServiceState = if (freeLlmProbe.healthy) ServiceState.ONLINE else ServiceState.OFFLINE
+            val healNote = when {
+                freeLlmProbe.healthy && gatewayReachable ->
+                    "FreeLLMAPI aktif (${freeLlmProbe.latencyMs} md) dan Gateway v1 terhubung."
+                freeLlmProbe.healthy ->
+                    "FreeLLMAPI aktif, tetapi Gateway v1 (127.0.0.1:3002) tidak terjangkau. " +
+                        "Jalankan gateway di Termux (mis. aaz-on); chat biasa akan ditandai fallback langsung."
+                else ->
+                    "FreeLLMAPI tidak terjangkau. Jalankan layanan di Termux (mis. aaz-on), " +
+                        "lalu ketuk Periksa Layanan lagi. Aplikasi tidak menjalankan pemulihan otomatis."
             }
 
             val gatewaySnapshot = runtimeGateway.probeAllWorkers(
@@ -166,30 +206,22 @@ class GuidedBridgeViewModel(
                 hasStoragePermission = _uiState.value.hasStoragePermission,
                 freeLlmProbe = freeLlmProbe,
                 llamaProbe = llamaProbe,
-                controlReachable = backendSnapshot.controlReachable
+                controlReachable = gatewayReachable
             )
             val crushWorker = gatewaySnapshot.workers.firstOrNull { it.workerId == "aaz_crush" }
             val openCodeWorker = gatewaySnapshot.workers.firstOrNull { it.workerId == "aaz_opencode" }
 
             val mergedServices = mergeServices(
-                backendServices = backendSnapshot.services,
                 freeLlmProbe = freeLlmProbe,
                 llamaProbe = llamaProbe,
                 crushWorker = crushWorker,
                 openCodeWorker = openCodeWorker,
-                controlReachable = backendSnapshot.controlReachable
+                gatewayReachable = gatewayReachable,
+                gatewayStatus = gatewayStatus,
+                gatewayError = statusError ?: gatewayHealth.exceptionOrNull()
             )
 
-            // Sinkronkan antrean remote yang belum ada ke SQLite lokal
             val repo = approvalRepository
-            if (repo != null && backendSnapshot.controlReachable) {
-                withContext(ioDispatcher) {
-                    backendSnapshot.deleteApprovals.forEach { remoteItem ->
-                        repo.upsertRemotePendingIfMissing(remoteItem)
-                    }
-                }
-            }
-
             val localSqliteApprovals = repo?.let {
                 withContext(ioDispatcher) { it.listDeleteRequests() }
             }.orEmpty()
@@ -197,48 +229,135 @@ class GuidedBridgeViewModel(
                 withContext(ioDispatcher) { it.listAuditLogs() }
             }.orEmpty()
 
+            // Approval hapus dari gateway digabung ke antrean lokal untuk UI.
+            val gatewayDeleteItems = gatewayApprovals
+                .filter { it.actionType.contains("delete") || it.actionType == "remove" || it.actionType == "rmdir" }
+                .map { approval ->
+                    DeleteApprovalUiItem(
+                        requestId = approval.id,
+                        targetPath = approval.targetPath.ifBlank { "(jalur di payload gateway)" },
+                        reason = approval.reason,
+                        requestedBy = "gateway_v1",
+                        status = DeleteApprovalStatus.PENDING_OWNER_APPROVAL,
+                        createdAt = approval.createdAt
+                    )
+                }
+
             _uiState.update { state ->
-                val mergedDepts = if (backendSnapshot.departments.isNotEmpty()) {
-                    backendSnapshot.departments
+                val mergedDepts = if (!gatewayStatus?.departments.isNullOrEmpty()) {
+                    gatewayStatus!!.departments
                 } else {
-                    state.departments.map { dept ->
-                        when (dept.id) {
-                            "operations" -> dept.copy(
-                                statusLabel = if (freeLlmProbe.healthy) "siap" else "pemulihan",
-                                currentTask = redactActive(healNote)
-                            )
-                            "development" -> dept.copy(
-                                currentTask = "Gateway ${gatewaySnapshot.onlineCount}/${gatewaySnapshot.workers.size} worker siap (CRUSH/OpenCode tahan-offline)"
-                            )
-                            else -> dept
-                        }
-                    }
+                    state.departments
                 }
-                val mergedApprovals = when {
-                    backendSnapshot.controlReachable -> mergeDeleteApprovals(backendSnapshot.deleteApprovals, localSqliteApprovals)
-                    localSqliteApprovals.isNotEmpty() -> localSqliteApprovals
-                    else -> state.deleteApprovals
-                }
+                val mergedApprovals = mergeDeleteApprovals(
+                    (gatewayDeleteItems + localSqliteApprovals).distinctBy { it.requestId },
+                    state.deleteApprovals.filter { it.requestId.startsWith("del-local-") }
+                )
                 val mergedAudit = when {
-                    localSqliteAudit.isNotEmpty() && backendSnapshot.auditLines.isNotEmpty() ->
-                        (localSqliteAudit + backendSnapshot.auditLines).take(50)
+                    gatewayAudit.isNotEmpty() && localSqliteAudit.isNotEmpty() ->
+                        (gatewayAudit + localSqliteAudit).take(50)
+                    gatewayAudit.isNotEmpty() -> gatewayAudit
                     localSqliteAudit.isNotEmpty() -> localSqliteAudit
-                    backendSnapshot.auditLines.isNotEmpty() -> backendSnapshot.auditLines
                     else -> state.auditLogs
                 }
                 state.copy(
                     isProbingServices = false,
                     serviceState = nextServiceState,
-                    controlServerReachable = backendSnapshot.controlReachable,
+                    controlServerReachable = gatewayReachable,
                     services = mergedServices,
                     gatewaySnapshot = gatewaySnapshot,
                     departments = mergedDepts,
                     deleteApprovals = mergedApprovals,
+                    gatewayApprovals = gatewayApprovals,
                     auditLogs = mergedAudit,
+                    gatewayPanel = buildGatewayPanel(
+                        gatewayReachable = gatewayReachable,
+                        gatewayStatus = gatewayStatus,
+                        gatewayError = statusError ?: gatewayHealth.exceptionOrNull(),
+                        freeLlmProbe = freeLlmProbe,
+                        llamaProbe = llamaProbe,
+                        model = currentCfg.model,
+                        pendingApprovals = gatewayApprovals.size,
+                        lastTaskLabel = state.gatewayPanel.lastTaskLabel
+                    ),
                     lastHealSummary = redactActive(healNote)
                 )
             }
         }
+    }
+
+    private fun buildGatewayPanel(
+        gatewayReachable: Boolean,
+        gatewayStatus: GatewayStatusInfo?,
+        gatewayError: Throwable?,
+        freeLlmProbe: ServiceProbeResult,
+        llamaProbe: ServiceProbeResult,
+        model: String,
+        pendingApprovals: Int,
+        lastTaskLabel: String
+    ): GatewayPanelState {
+        fun providerLabel(name: String, probe: ServiceProbeResult): String {
+            val fromGateway = gatewayStatus?.providerStatuses?.get(name)?.uppercase()
+            return when {
+                probe.healthy -> "HEALTHY"
+                fromGateway == "HEALTHY" -> "HEALTHY"
+                fromGateway == "DEGRADED" || probe.statusCode in 400..599 -> "DEGRADED"
+                else -> "OFFLINE"
+            }
+        }
+        val gatewayLabel = when {
+            !gatewayReachable -> "OFFLINE"
+            gatewayStatus == null -> "DEGRADED"
+            else -> "HEALTHY"
+        }
+        val status = gatewayStatus
+        val gatewayDetail = when {
+            !gatewayReachable ->
+                "Gateway tidak terjangkau di 127.0.0.1:3002. Jalankan gateway di Termux."
+            status == null -> redactActive(
+                "Gateway hidup, tetapi status terautentikasi gagal: " +
+                    (gatewayError?.message ?: "token belum disetel/ditolak.")
+            )
+            else -> "Gateway v1 terhubung (readiness ${status?.readiness}); " +
+                "${status?.pendingApprovals} approval menunggu."
+        }
+        val registered = status?.deviceRegistered == true
+        val lastSeenAt = status?.deviceLastSeenAt.orEmpty()
+        val deviceDetail = when {
+            status == null -> "Status perangkat belum diketahui (gateway/token belum siap)."
+            registered -> "Perangkat terdaftar di gateway" +
+                (if (status?.deviceAccessibilityEnabled == true) ", AccessibilityService aktif" else ", AccessibilityService belum aktif") +
+                (if (lastSeenAt.isNotBlank()) ", terakhir terlihat $lastSeenAt." else ".")
+            else -> "Perangkat belum terdaftar di gateway. Simpan token di AAZ Device Control dan pastikan bridge berjalan."
+        }
+        return GatewayPanelState(
+            gatewayLabel = gatewayLabel,
+            gatewayDetail = gatewayDetail,
+            freeLlmLabel = providerLabel("freellmapi", freeLlmProbe),
+            llamaLabel = providerLabel("llama_cpp", llamaProbe),
+            modelLabel = model.ifBlank { AiProviderConfig.DEFAULT_MODEL },
+            deviceRegistered = registered,
+            deviceDetail = deviceDetail,
+            pendingApprovals = pendingApprovals,
+            lastTaskLabel = lastTaskLabel
+        )
+    }
+
+    private fun parseGatewayAudit(root: org.json.JSONObject): List<AuditLogUiEntry> {
+        val arr = root.optJSONArray("audit") ?: return emptyList()
+        val out = mutableListOf<AuditLogUiEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            out += AuditLogUiEntry(
+                id = "gw-audit-${obj.optLong("seq", i.toLong())}",
+                ts = obj.optString("ts", ""),
+                component = obj.optString("actor", "gateway"),
+                action = obj.optString("event", ""),
+                outcome = obj.optString("task_id", "").take(8),
+                details = redactActive(obj.optJSONObject("detail")?.toString().orEmpty())
+            )
+        }
+        return out.reversed()
     }
 
     /**
@@ -286,6 +405,7 @@ class GuidedBridgeViewModel(
                 logs = it.logs + entry
             )
         }
+        persistConfigAndMode()
     }
 
     fun openProviderDialog() {
@@ -379,6 +499,7 @@ class GuidedBridgeViewModel(
                 logs = it.logs + logEntry
             )
         }
+        persistConfigAndMode()
     }
 
     fun updateGoalInput(value: String) {
@@ -408,8 +529,10 @@ class GuidedBridgeViewModel(
     }
 
     /**
-     * Mengajukan permintaan penghapusan ke Gerbang Persetujuan Penghapusan.
-     * Tersimpan persisten di SQLite (`delete_requests` + `audit_log`) dalam status PENDING_OWNER_APPROVAL.
+     * Mengajukan penghapusan lewat Gateway v1: POST /v1/tasks dengan action
+     * delete_file -> WAITING_APPROVAL + approval Owner. Bila gateway mati /
+     * token belum siap, usulan hanya tersimpan lokal (SQLite) dan ditandai
+     * jelas tidak bisa dieksekusi; tidak ada jalur v2 tanpa autentikasi.
      */
     fun proposeDeleteRequest() {
         val current = _uiState.value
@@ -426,11 +549,18 @@ class GuidedBridgeViewModel(
         }
 
         viewModelScope.launch {
-            val remoteItem = if (current.controlServerReachable) {
-                controlClient.proposeDelete(targetPath, reason).getOrNull()
-            } else {
-                null
+            val action = org.json.JSONObject().apply {
+                put("type", "delete_file")
+                put("path", targetPath)
+                put("reason", reason)
             }
+            val gatewayResult = gatewayClient().submitTask(
+                goal = "Usulan penghapusan berkas: $targetPath. Alasan: $reason",
+                department = "quality",
+                action = action
+            )
+            val gatewayTask = gatewayResult.getOrNull()?.let { AazGatewayV1Client.parseTask(it) }
+            val gatewayError = gatewayResult.exceptionOrNull()
 
             val repo = approvalRepository
             val item = if (repo != null) {
@@ -439,12 +569,16 @@ class GuidedBridgeViewModel(
                         target = targetPath,
                         reason = reason,
                         requestedBy = "apk_v2",
-                        explicitId = remoteItem?.requestId
+                        // Tanpa approval gateway, tandai lokal agar keputusan
+                        // tidak dikirim ke gateway dengan id karangan.
+                        explicitId = gatewayTask?.approvalId
+                            ?: "del-local-${UUID.randomUUID().toString().take(8)}"
                     )
                 }
             } else {
-                remoteItem ?: DeleteApprovalUiItem(
-                    requestId = "del-local-${UUID.randomUUID().toString().take(8)}",
+                DeleteApprovalUiItem(
+                    requestId = gatewayTask?.approvalId
+                        ?: "del-local-${UUID.randomUUID().toString().take(8)}",
                     targetPath = targetPath,
                     reason = redactActive(reason),
                     requestedBy = "apk_v2",
@@ -461,16 +595,20 @@ class GuidedBridgeViewModel(
             val nextAudits = if (repo != null) {
                 withContext(ioDispatcher) { repo.listAuditLogs() }
             } else {
-                listOf(
-                    AuditLogUiEntry(
-                        id = "audit-${System.nanoTime()}",
-                        ts = GuidedBridgeIpc.formatCurrentTime(),
-                        component = "delete_gate",
-                        action = "PROPOSE_DELETE",
-                        outcome = item.status.name,
-                        details = redactActive("Usulan hapus '${item.targetPath}' ditahan menunggu persetujuan Owner.")
+                _uiState.value.auditLogs
+            }
+            if (gatewayTask != null) {
+                recordTaskHistory(
+                    GatewayTaskHistoryItem(
+                        taskId = gatewayTask.id,
+                        goal = "Usulan penghapusan: $targetPath",
+                        mode = _uiState.value.mode.wireValue,
+                        department = gatewayTask.department,
+                        status = gatewayTask.status,
+                        summary = gatewayTask.summary,
+                        createdAtEpochMs = System.currentTimeMillis()
                     )
-                ) + _uiState.value.auditLogs
+                )
             }
 
             _uiState.update { state ->
@@ -479,8 +617,14 @@ class GuidedBridgeViewModel(
                     deleteReasonInput = "",
                     deleteApprovals = nextApprovals,
                     auditLogs = nextAudits,
-                    headerFeedback = "Permintaan hapus '${item.targetPath}' masuk antrean PENDING_OWNER_APPROVAL.",
-                    headerFeedbackIsError = false
+                    headerFeedback = if (gatewayTask != null) {
+                        "Usulan hapus '$targetPath' tercatat di gateway (task " +
+                            "${gatewayTask.id.take(8)}, ${gatewayTask.status}) menunggu persetujuan Owner."
+                    } else {
+                        "Gateway tidak terjangkau (${redactActive(gatewayError?.message ?: "offline")}). " +
+                            "Usulan hapus hanya tersimpan lokal dan TIDAK bisa dieksekusi sampai gateway hidup."
+                    },
+                    headerFeedbackIsError = gatewayTask == null
                 )
             }
         }
@@ -492,16 +636,27 @@ class GuidedBridgeViewModel(
         if (target.status != DeleteApprovalStatus.PENDING_OWNER_APPROVAL) return
 
         viewModelScope.launch {
-            if (current.controlServerReachable && !requestId.startsWith("del-local-")) {
-                val remoteDecide = controlClient.decideDelete(requestId, approve)
+            var gatewayNote: String? = null
+            if (!requestId.startsWith("del-local-")) {
+                val remoteDecide = gatewayClient().decideApproval(requestId, approve)
                 if (remoteDecide.isFailure) {
                     val errText = redactActive(
-                        remoteDecide.exceptionOrNull()?.localizedMessage ?: "Gagal memproses keputusan Owner."
+                        remoteDecide.exceptionOrNull()?.message
+                            ?: "Gagal memproses keputusan Owner di gateway."
                     )
                     _uiState.update { state ->
-                        state.copy(headerFeedback = errText, headerFeedbackIsError = true)
+                        state.copy(
+                            headerFeedback = "Keputusan TIDAK tercatat di gateway: $errText",
+                            headerFeedbackIsError = true
+                        )
                     }
                     return@launch
+                }
+                gatewayNote = if (approve) {
+                    "Disetujui Owner dan tercatat di gateway. Gateway sengaja TIDAK " +
+                        "mengeksekusi penghapusan; hapus manual di Termux bila yakin."
+                } else {
+                    "Ditolak Owner dan tercatat di gateway; berkas tetap aman."
                 }
             }
 
@@ -529,29 +684,52 @@ class GuidedBridgeViewModel(
             val nextAudits = if (repo != null) {
                 withContext(ioDispatcher) { repo.listAuditLogs() }
             } else {
-                listOf(
-                    AuditLogUiEntry(
-                        id = "audit-${System.nanoTime()}",
-                        ts = GuidedBridgeIpc.formatCurrentTime(),
-                        component = "delete_gate",
-                        action = if (approve) "APPROVE_DELETE" else "REJECT_DELETE",
-                        outcome = nextStatus.name,
-                        details = redactActive("Keputusan Owner untuk '${target.targetPath}': ${nextStatus.label}.")
-                    )
-                ) + _uiState.value.auditLogs
+                _uiState.value.auditLogs
             }
 
             _uiState.update { state ->
                 state.copy(
                     deleteApprovals = nextApprovals,
+                    gatewayApprovals = state.gatewayApprovals.filterNot { it.id == requestId },
                     auditLogs = nextAudits,
-                    headerFeedback = if (approve) {
-                        "Permintaan hapus disetujui Owner. Tekan Eksekusi Hapus untuk menjalankan."
+                    headerFeedback = gatewayNote ?: if (approve) {
+                        "Permintaan hapus lokal disetujui Owner. Gateway tidak mengeksekusi " +
+                            "penghapusan; hapus manual di Termux bila yakin."
                     } else {
                         "Permintaan hapus ditolak Owner; berkas tetap aman."
                     },
                     headerFeedbackIsError = false
                 )
+            }
+        }
+    }
+
+    /** Keputusan Owner untuk approval gateway non-hapus (Approval Center). */
+    fun decideGatewayApproval(approvalId: String, approve: Boolean) {
+        viewModelScope.launch {
+            val result = gatewayClient().decideApproval(approvalId, approve)
+            result.onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        gatewayApprovals = state.gatewayApprovals.filterNot { it.id == approvalId },
+                        headerFeedback = if (approve) {
+                            "Approval disetujui Owner dan tercatat di gateway."
+                        } else {
+                            "Approval ditolak Owner dan tercatat di gateway."
+                        },
+                        headerFeedbackIsError = false
+                    )
+                }
+                probeAndAutoHealNow()
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        headerFeedback = redactActive(
+                            err.message ?: "Gagal mencatat keputusan di gateway."
+                        ),
+                        headerFeedbackIsError = true
+                    )
+                }
             }
         }
     }
@@ -572,66 +750,19 @@ class GuidedBridgeViewModel(
             }
             return
         }
-
-        if (!current.controlServerReachable || requestId.startsWith("del-local-")) {
-            approvalRepository?.logAudit(
-                event = "APPROVE_DELETE_NOT_EXECUTED",
-                detail = "Control Server offline saat mencoba eksekusi '${target.targetPath}'."
+        // Jujur: gateway v1 tidak mengeksekusi penghapusan bahkan setelah
+        // approval (executor destruktif sengaja tidak diaktifkan), dan jalur
+        // v2 tanpa autentikasi sudah dihapus. Tidak ada klaim "terhapus".
+        approvalRepository?.logAudit(
+            event = "APPROVE_DELETE_NOT_EXECUTED",
+            detail = "Eksekusi hapus '${target.targetPath}' tidak dijalankan: gateway tidak mengeksekusi penghapusan."
+        )
+        _uiState.update {
+            it.copy(
+                headerFeedback = "Penghapusan TIDAK dieksekusi otomatis: gateway AAZ tidak " +
+                    "menghapus berkas. Bila yakin, hapus manual di Termux: ${target.targetPath}",
+                headerFeedbackIsError = true
             )
-            _uiState.update {
-                it.copy(
-                    headerFeedback = "Control Server AAZ v2 (127.0.0.1:3002) diperlukan untuk mengeksekusi penghapusan berkas di Termux.",
-                    headerFeedbackIsError = true
-                )
-            }
-            return
-        }
-
-        viewModelScope.launch {
-            val result = controlClient.executeApprovedDelete(requestId)
-            val repo = approvalRepository
-            result.onSuccess { newStatus ->
-                if (repo != null) {
-                    withContext(ioDispatcher) {
-                        repo.executeApproved(requestId) { true }
-                    }
-                }
-                val nextApprovals = if (repo != null) {
-                    withContext(ioDispatcher) { repo.listDeleteRequests() }
-                } else {
-                    _uiState.value.deleteApprovals.map { item ->
-                        if (item.requestId == requestId) item.copy(status = newStatus) else item
-                    }
-                }
-                val nextAudits = if (repo != null) {
-                    withContext(ioDispatcher) { repo.listAuditLogs() }
-                } else {
-                    listOf(
-                        AuditLogUiEntry(
-                            id = "audit-${System.nanoTime()}",
-                            ts = GuidedBridgeIpc.formatCurrentTime(),
-                            component = "delete_gate",
-                            action = "EXECUTE_DELETE",
-                            outcome = newStatus.name,
-                            details = redactActive("Penghapusan terizin dieksekusi untuk '${target.targetPath}'.")
-                        )
-                    ) + _uiState.value.auditLogs
-                }
-                _uiState.update { state ->
-                    state.copy(
-                        deleteApprovals = nextApprovals,
-                        auditLogs = nextAudits,
-                        headerFeedback = "Penghapusan disetujui selesai dieksekusi oleh backend.",
-                        headerFeedbackIsError = false
-                    )
-                }
-            }.onFailure { err ->
-                val cleanErr = redactActive(err.localizedMessage ?: "Gagal mengeksekusi penghapusan.")
-                repo?.logAudit(event = "EXECUTE_DELETE_FAILED", detail = cleanErr)
-                _uiState.update {
-                    it.copy(headerFeedback = cleanErr, headerFeedbackIsError = true)
-                }
-            }
         }
     }
 
@@ -772,6 +903,7 @@ class GuidedBridgeViewModel(
                 stepChips = emptyList(),
                 resultText = "",
                 usedFallbackNotice = null,
+                gatewayNotice = null,
                 resultSourceLabel = current.providerConfig.kind.label,
                 totalElapsedMs = 0L,
                 logs = it.logs + goalLog
@@ -783,6 +915,119 @@ class GuidedBridgeViewModel(
         executionJob?.cancel()
         executionJob = viewModelScope.launch {
             try {
+                // 1) Governance gateway dulu: daftarkan tugas Zero/Multi ke
+                // POST /v1/tasks (Bearer). Gateway deterministik: rencana,
+                // kebijakan, approval, audit. Jawaban AI tetap dari
+                // FreeLLMAPI lokal karena gateway bukan LLM.
+                val gatewayResult = gatewayClient().submitTask(goal = goal)
+                val gatewayTask = gatewayResult.getOrNull()
+                    ?.let { AazGatewayV1Client.parseTask(it) }
+                val gatewayError = gatewayResult.exceptionOrNull()
+                if (gatewayTask != null) {
+                    recordTaskHistory(
+                        GatewayTaskHistoryItem(
+                            taskId = gatewayTask.id,
+                            goal = goal,
+                            mode = current.mode.wireValue,
+                            department = gatewayTask.department,
+                            status = gatewayTask.status,
+                            summary = gatewayTask.summary,
+                            createdAtEpochMs = System.currentTimeMillis()
+                        )
+                    )
+                    val planText = gatewayTask.planSteps
+                        .mapIndexed { idx, step -> "${idx + 1}. $step" }
+                        .joinToString("\n")
+                    val gatewayLog = redactedLog(
+                        agentLabel = "gateway",
+                        message = "Task gateway ${gatewayTask.id.take(8)} " +
+                            "(${gatewayTask.department}) status ${gatewayTask.status}." +
+                            if (planText.isNotBlank()) "\nRencana gateway:\n$planText" else ""
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            logs = state.logs + gatewayLog,
+                            controlServerReachable = true,
+                            gatewayPanel = state.gatewayPanel.copy(
+                                gatewayLabel = "HEALTHY",
+                                lastTaskLabel = "Task ${gatewayTask.id.take(8)} " +
+                                    "${gatewayTask.status} (${gatewayTask.department})"
+                            ),
+                            resultSourceLabel = "Gateway v1 task ${gatewayTask.id.take(8)} + " +
+                                current.providerConfig.kind.label
+                        )
+                    }
+                    if (gatewayTask.status == "WAITING_APPROVAL" ||
+                        gatewayTask.status == "REJECTED" ||
+                        gatewayTask.status == "BLOCKED"
+                    ) {
+                        // Governance menghentikan eksekusi: jangan bypass.
+                        stopTimerTicker()
+                        runStartedEpochMs = 0L
+                        val notice = when (gatewayTask.status) {
+                            "WAITING_APPROVAL" ->
+                                "Gateway menahan tugas ini menunggu persetujuan Owner " +
+                                    "(approval ${gatewayTask.approvalId?.take(8) ?: "-"}). " +
+                                    "Buka tab Gerbang Hapus / Approval Center untuk memutuskan. " +
+                                    "AI tidak dijalankan sebelum keputusan Owner."
+                            "REJECTED" ->
+                                "Gateway menolak tugas ini berdasarkan kebijakan. AI tidak dijalankan."
+                            else ->
+                                "Gateway memblokir tugas ini. AI tidak dijalankan."
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                isRunning = false,
+                                activeRunId = null,
+                                headerStatusText = gatewayTask.status,
+                                headerBadgeKind = HeaderBadgeKind.ERROR,
+                                headerFeedback = notice,
+                                headerFeedbackIsError = true,
+                                gatewayNotice = notice,
+                                resultText = notice +
+                                    if (gatewayTask.summary.isNotBlank()) {
+                                        "\n\n${gatewayTask.summary}"
+                                    } else {
+                                        ""
+                                    },
+                                totalElapsedMs = _uiState.value.totalElapsedMs
+                            )
+                        }
+                        probeAndAutoHealNow()
+                        return@launch
+                    }
+                } else {
+                    // Gateway mati/token salah: chat AI biasa boleh lanjut
+                    // langsung ke FreeLLMAPI, TAPI ditandai jelas di UI/log.
+                    // Aksi sensitif (hapus/transaksi/perangkat) tidak pernah
+                    // lewat jalur fallback ini.
+                    val noticeText = "Gateway tidak terjangkau: " +
+                        redactActive(gatewayError?.message ?: "offline") +
+                        " Chat AI biasa dilanjutkan LANGSUNG ke FreeLLMAPI tanpa " +
+                        "governance gateway (fallback ditandai)."
+                    val fallbackLog = redactedLog(
+                        agentLabel = "gateway",
+                        message = noticeText,
+                        isError = true
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            logs = state.logs + fallbackLog,
+                            gatewayNotice = noticeText,
+                            gatewayPanel = state.gatewayPanel.copy(
+                                gatewayLabel = "OFFLINE",
+                                gatewayDetail = noticeText
+                            ),
+                            resultSourceLabel = "FALLBACK langsung FreeLLMAPI (tanpa gateway)"
+                        )
+                    }
+                    approvalRepository?.logAudit(
+                        event = "GATEWAY_FALLBACK_DIRECT_CHAT",
+                        detail = noticeText
+                    )
+                }
+
+                // 2) Jawaban AI (Zero/Multi) via provider lokal.
                 val outcome = orchestrator.execute(
                     mode = current.mode,
                     goal = goal,
@@ -796,6 +1041,7 @@ class GuidedBridgeViewModel(
                 val finalMs = maxOf(outcome.totalMs, _uiState.value.totalElapsedMs)
 
                 _uiState.update { state ->
+                    val gatewayBanner = _uiState.value.gatewayNotice
                     val fallbackBanner = if (outcome.usedFallback) {
                         val reason = redactActive(outcome.fallbackReason ?: "Layanan AI langsung tidak tersedia.")
                         "Menampilkan respons contoh karena panggilan langsung gagal: $reason"
@@ -810,7 +1056,8 @@ class GuidedBridgeViewModel(
                         headerStatusText = "Selesai",
                         headerBadgeKind = HeaderBadgeKind.DONE,
                         resultText = redactActive(outcome.finalText),
-                        usedFallbackNotice = fallbackBanner,
+                        usedFallbackNotice = listOfNotNull(gatewayBanner, fallbackBanner)
+                            .joinToString("\n").ifBlank { null },
                         lastWorkerUsed = outcome.workerUsed,
                         gatewaySnapshot = state.gatewaySnapshot.copy(
                             lastRouteUsed = outcome.workerUsed.ifBlank { state.gatewaySnapshot.lastRouteUsed }
@@ -922,6 +1169,7 @@ class GuidedBridgeViewModel(
                 stepChips = emptyList(),
                 resultText = "",
                 usedFallbackNotice = null,
+                gatewayNotice = null,
                 copyFeedback = null,
                 copyFeedbackIsError = false,
                 totalElapsedMs = 0L,
@@ -1074,27 +1322,65 @@ class GuidedBridgeViewModel(
     }
 
     private fun mergeServices(
-        backendServices: List<ServiceStatusEntry>,
         freeLlmProbe: ServiceProbeResult,
         llamaProbe: ServiceProbeResult,
         crushWorker: WorkerAdapterState?,
         openCodeWorker: WorkerAdapterState?,
-        controlReachable: Boolean
+        gatewayReachable: Boolean,
+        gatewayStatus: GatewayStatusInfo?,
+        gatewayError: Throwable?
     ): List<ServiceStatusEntry> {
-        val byId = backendServices.associateBy { it.serviceId }
-        val freeExisting = byId["freellmapi"]
-        val llamaExisting = byId["llama_cpp"]
-
+        fun labelFor(probe: ServiceProbeResult): String = when {
+            probe.healthy -> "HEALTHY"
+            probe.statusCode in 400..599 -> "DEGRADED"
+            else -> "OFFLINE"
+        }
+        val gatewayLabel = when {
+            !gatewayReachable -> "OFFLINE"
+            gatewayStatus == null -> "DEGRADED"
+            else -> "HEALTHY"
+        }
         return listOf(
+            ServiceStatusEntry(
+                serviceId = "gateway_v1",
+                label = "Gateway AAZ v1 (3002)",
+                endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v1/health",
+                healthy = gatewayLabel == "HEALTHY",
+                statusLabel = gatewayLabel,
+                latencyMs = 0L,
+                autoHealCount = 0,
+                detail = redactActive(
+                    when {
+                        gatewayStatus != null ->
+                            "Terhubung (Bearer); readiness ${gatewayStatus.readiness}, " +
+                                "${gatewayStatus.pendingApprovals} approval menunggu, " +
+                                "perangkat ${if (gatewayStatus.deviceRegistered) "terdaftar" else "belum terdaftar"}."
+                        gatewayReachable ->
+                            "Health OK, status terautentikasi gagal: " +
+                                (gatewayError?.message ?: "token belum disetel/ditolak.")
+                        else -> "Tidak terjangkau. Jalankan gateway di Termux (mis. aaz-on)."
+                    }
+                )
+            ),
             ServiceStatusEntry(
                 serviceId = "freellmapi",
                 label = "FreeLLMAPI (Primary)",
                 endpoint = freeLlmProbe.endpoint,
                 healthy = freeLlmProbe.healthy,
-                statusLabel = if (freeLlmProbe.healthy) "SEHAT" else "TERGANGGU",
+                statusLabel = labelFor(freeLlmProbe),
                 latencyMs = freeLlmProbe.latencyMs,
-                autoHealCount = freeExisting?.autoHealCount ?: 0,
+                autoHealCount = 0,
                 detail = redactActive(freeLlmProbe.detail)
+            ),
+            ServiceStatusEntry(
+                serviceId = "llama_cpp",
+                label = "llama.cpp (Fallback Offline)",
+                endpoint = llamaProbe.endpoint,
+                healthy = llamaProbe.healthy,
+                statusLabel = labelFor(llamaProbe),
+                latencyMs = llamaProbe.latencyMs,
+                autoHealCount = 0,
+                detail = redactActive(llamaProbe.detail)
             ),
             ServiceStatusEntry(
                 serviceId = "aaz_crush",
@@ -1115,26 +1401,6 @@ class GuidedBridgeViewModel(
                 latencyMs = openCodeWorker?.latencyMs ?: 0L,
                 autoHealCount = 0,
                 detail = redactActive(openCodeWorker?.detail ?: "Siaga via HTTP :4096 atau Termux bridge.")
-            ),
-            ServiceStatusEntry(
-                serviceId = "control_server",
-                label = "Control Server AAZ v2",
-                endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
-                healthy = controlReachable,
-                statusLabel = if (controlReachable) "AKTIF" else "TIDAK AKTIF",
-                latencyMs = 0L,
-                autoHealCount = 0,
-                detail = if (controlReachable) "Sinkron dengan backend otonom" else "Mode lokal APK tanpa control server"
-            ),
-            ServiceStatusEntry(
-                serviceId = "llama_cpp",
-                label = "llama.cpp (Fallback Offline)",
-                endpoint = llamaProbe.endpoint,
-                healthy = llamaProbe.healthy,
-                statusLabel = if (llamaProbe.healthy) "SIAP" else "OFFLINE",
-                latencyMs = llamaProbe.latencyMs,
-                autoHealCount = llamaExisting?.autoHealCount ?: 0,
-                detail = redactActive(llamaProbe.detail)
             )
         )
     }
@@ -1195,7 +1461,4 @@ class GuidedBridgeViewModel(
         super.onCleared()
     }
 
-    companion object {
-        private const val AUTO_HEAL_COOLDOWN_MS = 15_000L
-    }
 }

@@ -394,10 +394,13 @@ fun FreeLlmSetupPanel(modifier: Modifier = Modifier) {
 
 /** Panel status Gateway/FreeLLMAPI/llama/model/perangkat dari probe nyata. */
 @Composable
-private fun GatewayStatusCard(state: AgenticStudioUiState) {
+private fun GatewayStatusCard(
+    state: AgenticStudioUiState,
+    modifier: Modifier = Modifier
+) {
     val panel = state.gatewayPanel
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(StudioPanelElevated)

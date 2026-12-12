@@ -1,6 +1,5 @@
 package org.agenticai.zero
 
-import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -11,7 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,20 +20,24 @@ import org.robolectric.annotation.Config
  * jelas tanpa retry dan tanpa membocorkan token, tidak ada secret
  * BuildConfig, parser kontrak gateway v1, dan persistensi non-secret.
  */
-@Ignore("bisect CI failure 48993333016")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GatewayRemediationTest {
 
     private fun startServer(
         handler: (path: String, auth: String?, body: String) -> Pair<Int, String>
-    ): Pair<HttpServer, MutableList<Triple<String, String?, String>>> {
+    ): Pair<
+        com.sun.net.httpserver.HttpServer,
+        MutableList<Triple<String, String?, String>>
+        > {
         // Handler berjalan di thread server; daftar harus sinkron agar
         // asersi di thread tes melihat semua request yang tercatat.
         val received = Collections.synchronizedList(
             mutableListOf<Triple<String, String?, String>>()
         )
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val server = com.sun.net.httpserver.HttpServer.create(
+            InetSocketAddress("127.0.0.1", 0), 0
+        )
         // Executor eksplisit (daemon): tanpa ini handler berjalan serial di
         // thread dispatcher HttpServer dan bisa menahan stop()/request lain.
         server.executor = Executors.newCachedThreadPool { runnable ->
@@ -139,7 +141,9 @@ class GatewayRemediationTest {
 
     @Test
     fun `timeout gateway menjadi error timeout yang jelas`() = runBlocking {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val server = com.sun.net.httpserver.HttpServer.create(
+            InetSocketAddress("127.0.0.1", 0), 0
+        )
         server.executor = Executors.newCachedThreadPool { runnable ->
             Thread(runnable, "gateway-test-server").apply { isDaemon = true }
         }

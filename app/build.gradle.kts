@@ -146,3 +146,34 @@ dependencies {
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+// Diagnostik CI: tampilkan ringkasan kegagalan lint/unit test sebagai
+// annotation GitHub Actions (::error::) agar penyebabnya terbaca tanpa
+// harus membuka log mentah. Hanya membaca laporan yang sudah dibuat.
+val aazCiDiagnostics = tasks.register("aazCiDiagnostics") {
+  doLast {
+    val lintTxt = layout.buildDirectory.file("reports/lint-results-debug.txt").get().asFile
+    if (lintTxt.isFile) {
+      lintTxt.readLines()
+        .filter { it.contains("Error:") }
+        .take(20)
+        .forEach { println("::error::LINT $it") }
+    }
+    val testDir = layout.buildDirectory.dir("test-results/testDebugUnitTest").get().asFile
+    if (testDir.isDirectory) {
+      testDir.listFiles { f -> f.name.endsWith(".xml") }?.forEach { f ->
+        val text = f.readText()
+        Regex("""<testcase name="([^"]*)" classname="([^"]*)"[^>]*>(.*?)</testcase>""", RegexOption.DOT_MATCHES_ALL)
+          .findAll(text)
+          .filter { it.groupValues[3].contains("<failure") || it.groupValues[3].contains("<error") }
+          .take(10)
+          .forEach { m ->
+            val msg = Regex("""message="([^"]*)"""").find(m.groupValues[3])?.groupValues?.get(1).orEmpty()
+            println("::error::TEST GAGAL ${m.groupValues[2]} :: ${m.groupValues[1]} :: $msg")
+          }
+      }
+    }
+  }
+}
+tasks.matching { it.name == "lintDebug" || it.name == "testDebugUnitTest" }
+  .configureEach { finalizedBy(aazCiDiagnostics) }

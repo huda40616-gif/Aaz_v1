@@ -68,6 +68,39 @@ data class AiProviderConfig(
     }
 }
 
+/**
+ * Pemilihan timeout HTTP untuk panggilan AI.
+ *
+ * Model lokal di tablet (llama.cpp di belakang FreeLLMAPI, keduanya loopback)
+ * bisa butuh jauh lebih lama dari 30-60 detik untuk satu jawaban, jadi
+ * endpoint localhost diberi read timeout minimal 300 detik dan connect
+ * timeout 10 detik. Endpoint non-lokal memakai nilai konfigurasi apa adanya.
+ */
+object AiTimeouts {
+    const val LOCAL_CONNECT_TIMEOUT_MS = 10_000
+    const val LOCAL_READ_TIMEOUT_MS = 300_000
+
+    private val LOCAL_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
+
+    fun isLocalhostUrl(url: String): Boolean {
+        val host = runCatching { URL(url.trim()).host }.getOrNull()
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+        return host in LOCAL_HOSTS
+    }
+
+    fun effectiveConnectTimeoutMs(config: AiProviderConfig, url: String): Int =
+        if (isLocalhostUrl(url)) LOCAL_CONNECT_TIMEOUT_MS else config.connectTimeoutMs
+
+    fun effectiveReadTimeoutMs(config: AiProviderConfig, url: String): Int =
+        if (isLocalhostUrl(url)) {
+            maxOf(config.readTimeoutMs, LOCAL_READ_TIMEOUT_MS)
+        } else {
+            config.readTimeoutMs
+        }
+}
+
 data class AiCompletionRequest(
     val systemPrompt: String,
     val userPrompt: String,
@@ -156,8 +189,8 @@ class OpenAiCompatibleHttpProvider(
         val connection = try {
             (URL(resolvedUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = request.config.connectTimeoutMs
-                readTimeout = request.config.readTimeoutMs
+                connectTimeout = AiTimeouts.effectiveConnectTimeoutMs(request.config, resolvedUrl)
+                readTimeout = AiTimeouts.effectiveReadTimeoutMs(request.config, resolvedUrl)
                 doInput = true
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
@@ -423,8 +456,10 @@ class FirebaseRequiredPlaceholderProvider(
             append(
                 "Catatan: Pastikan FreeLLMAPI berjalan di Termux, lalu buka " +
                     "dashboard ${FreeLlmSetup.DASHBOARD_URL} untuk menambah API key " +
-                    "provider gratis (menu Providers/API Keys). Alternatif offline: " +
-                    "llama.cpp di http://127.0.0.1:8080/v1/chat/completions."
+                    "provider gratis (menu Providers/API Keys), atau daftarkan " +
+                    "llama.cpp lokal sebagai Custom provider (Basis URL " +
+                    "http://127.0.0.1:8080/v1, model qwen2.5-3b-local, " +
+                    "kunci API isi \"local\")."
             )
         }.trim()
     }
@@ -477,11 +512,12 @@ class SwappableAiProviderRegistry(
                         val llamaAttempt = runCatching {
                             httpProvider.generate(
                                 request.copy(
+                                    // Timeout tidak dipersempit di sini: model lokal
+                                    // butuh waktu lama, AiTimeouts yang memutuskan
+                                    // berdasarkan host endpoint.
                                     config = request.config.copy(
                                         endpoint = llamaEndpoint,
-                                        apiKey = "",
-                                        connectTimeoutMs = minOf(request.config.connectTimeoutMs, 5_000),
-                                        readTimeoutMs = minOf(request.config.readTimeoutMs, 30_000)
+                                        apiKey = ""
                                     )
                                 )
                             )

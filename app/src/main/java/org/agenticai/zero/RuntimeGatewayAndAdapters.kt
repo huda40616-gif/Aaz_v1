@@ -263,9 +263,9 @@ class AazCrushAdapter(
         val cleanEndpoint = targetEndpoint.trim().ifEmpty { AiProviderConfig.DEFAULT_CRUSH_ENDPOINT }
         val routedReq = request.copy(
             config = request.config.copy(
-                endpoint = cleanEndpoint,
-                connectTimeoutMs = minOf(request.config.connectTimeoutMs, 6_000),
-                readTimeoutMs = minOf(request.config.readTimeoutMs, 45_000)
+                endpoint = cleanEndpoint
+                // Timeout diputuskan AiTimeouts berdasarkan host endpoint;
+                // worker lokal tidak dipersempit ke 45 detik.
             )
         )
         val reply = httpProvider.generate(routedReq)
@@ -384,9 +384,9 @@ class AazOpenCodeAdapter(
         val cleanEndpoint = targetEndpoint.trim().ifEmpty { AiProviderConfig.DEFAULT_OPENCODE_ENDPOINT }
         val routedReq = request.copy(
             config = request.config.copy(
-                endpoint = cleanEndpoint,
-                connectTimeoutMs = minOf(request.config.connectTimeoutMs, 6_000),
-                readTimeoutMs = minOf(request.config.readTimeoutMs, 45_000)
+                endpoint = cleanEndpoint
+                // Timeout diputuskan AiTimeouts berdasarkan host endpoint;
+                // worker lokal tidak dipersempit ke 45 detik.
             )
         )
         val reply = httpProvider.generate(routedReq)
@@ -466,9 +466,8 @@ class AazRuntimeGateway(
                             config = cfg.copy(
                                 kind = AiProviderKind.OPENAI_COMPATIBLE_HTTP,
                                 endpoint = llamaUrl,
-                                apiKey = "",
-                                connectTimeoutMs = minOf(cfg.connectTimeoutMs, 6_000),
-                                readTimeoutMs = minOf(cfg.readTimeoutMs, 45_000)
+                                apiKey = ""
+                                // Timeout lokal diputuskan AiTimeouts (300 detik).
                             )
                         )
                     )

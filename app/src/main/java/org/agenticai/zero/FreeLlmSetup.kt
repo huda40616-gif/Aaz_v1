@@ -28,6 +28,10 @@ object FreeLlmSetup {
             "3. Tempel API key provider GRATIS punyamu, lalu simpan.\n" +
             "4. Pilih model gratisnya, lalu kembali ke aplikasi ini.\n" +
             "5. Ketuk \"Cek Status AI\", lalu coba kirim prompt lagi.\n" +
+            "Alternatif lokal tanpa key provider: jalankan llama.cpp di " +
+            "Termux, lalu di dashboard menu Kunci/Keys tambah Custom " +
+            "provider dengan Basis URL http://127.0.0.1:8080/v1, model " +
+            "qwen2.5-3b-local, dan kunci API diisi \"local\".\n" +
             "Jangan bagikan API key ke siapa pun, termasuk ke chat. " +
             "Key hanya disimpan di dashboard FreeLLMAPI di tablet ini."
 
@@ -52,15 +56,17 @@ object FreeLlmSetup {
             appendLine("AI belum bisa menjawab.")
             appendLine(
                 "Penyebabnya: FreeLLMAPI di tablet ini hidup, tapi belum ada " +
-                    "API key provider AI yang ditambahkan, jadi belum ada model " +
-                    "yang bisa dipakai (error 503)."
+                    "model yang bisa dipakai (error 503), karena API key " +
+                    "provider belum ditambahkan dan custom provider lokal " +
+                    "llama.cpp juga belum terdaftar."
             )
             appendLine()
             appendLine(INSTRUCTIONS)
             appendLine()
             append(
-                "Setelah key gratis ditambah dan disimpan, kirim prompt lagi. " +
-                    "Sampai itu dilakukan, jawaban AI memang belum tersedia."
+                "Setelah key gratis atau custom provider lokal llama.cpp " +
+                    "ditambah dan disimpan, kirim prompt lagi. Sampai itu " +
+                    "dilakukan, jawaban AI memang belum tersedia."
             )
             if (cleanDetail.isNotBlank()) {
                 appendLine()

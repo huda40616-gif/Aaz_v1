@@ -67,6 +67,9 @@ class SecretVault(context: Context) {
     @Volatile
     private var inMemoryFallbackKey: String = ""
 
+    @Volatile
+    private var inMemoryGatewayToken: String = ""
+
     fun loadApiKey(defaultFallback: String = BuildConfig.FREELLMAPI_API_KEY): String {
         val stored = try {
             prefs?.getString(KEY_API_TOKEN, null)
@@ -89,6 +92,30 @@ class SecretVault(context: Context) {
         }
     }
 
+    /** Token lokal Secure Runtime Gateway (127.0.0.1:3002), terpisah dari API key provider. */
+    fun loadGatewayToken(): String {
+        val stored = try {
+            prefs?.getString(KEY_GATEWAY_TOKEN, null)
+        } catch (e: Exception) {
+            null
+        } ?: inMemoryGatewayToken
+        return stored.orEmpty()
+    }
+
+    fun saveGatewayToken(token: String) {
+        val trimmed = token.trim()
+        inMemoryGatewayToken = trimmed
+        try {
+            prefs?.edit()?.apply {
+                if (trimmed.isEmpty()) remove(KEY_GATEWAY_TOKEN)
+                else putString(KEY_GATEWAY_TOKEN, trimmed)
+                apply()
+            }
+        } catch (e: Exception) {
+            // Fallback memori sudah diperbarui.
+        }
+    }
+
     fun clearApiKey() {
         inMemoryFallbackKey = ""
         try {
@@ -101,6 +128,7 @@ class SecretVault(context: Context) {
     companion object {
         private const val VAULT_FILE_NAME = "aaz_v2_secret_vault"
         private const val KEY_API_TOKEN = "freellmapi_api_key"
+        private const val KEY_GATEWAY_TOKEN = "aaz_gateway_token"
     }
 }
 

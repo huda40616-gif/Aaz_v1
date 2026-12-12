@@ -69,6 +69,8 @@ class MainActivity : ComponentActivity() {
             )
         )
         bridgeViewModel.startHealthMonitoring(applicationContext)
+        // Bridge kontrol perangkat: diam tanpa token gateway, loopback saja.
+        AazDeviceBridge.start(applicationContext)
         ensureNotificationsAndWatchdog()
 
         hasStoragePermissionState = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)

@@ -89,7 +89,7 @@ class LocalRequestTests(unittest.TestCase):
             )
 
         http_connection.assert_called_once_with(
-            "127.0.0.1", 8080, timeout=30
+            "127.0.0.1", 8080, timeout=300
         )
         connection.request.assert_called_once()
         method, path = connection.request.call_args.args[:2]
@@ -256,11 +256,15 @@ class LocalRequestTests(unittest.TestCase):
 
 
 class LocalCredentialConfigTests(unittest.TestCase):
-    def test_default_provider_is_local_without_api_key(self):
+    def test_default_provider_is_freellmapi_with_long_timeout(self):
+        # Keputusan Owner: jalur AI utama FreeLLMAPI :3001 -> llama lokal,
+        # timeout default >=300 detik untuk inferensi lokal yang lambat.
         with patch.dict(os.environ, {}, clear=True):
             settings = Settings.from_env()
 
-        self.assertEqual(settings.provider, "llama_cpp")
+        self.assertEqual(settings.provider, "freellmapi")
+        self.assertEqual(settings.base_url, "http://127.0.0.1:3001/v1")
+        self.assertGreaterEqual(settings.timeout_seconds, 300)
         self.assertIsNone(settings.api_key)
 
     def test_local_settings_do_not_read_freellmapi_key(self):

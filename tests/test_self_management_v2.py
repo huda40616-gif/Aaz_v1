@@ -153,18 +153,21 @@ class SelfManagementV2Tests(unittest.TestCase):
         server = AazControlServer(
             host="127.0.0.1",
             port=0,
+            token="test-token-control-server-1234",
             repo_root=self.root,
             store=self.store,
             repair_engine=repair,
         )
         port = server.start_background()
         try:
-            with urlopen(f"http://127.0.0.1:{port}/v2/departments", timeout=3.0) as resp:
+            req_dept = Request(f"http://127.0.0.1:{port}/v2/departments", headers={"Authorization": "Bearer test-token-control-server-1234"})
+            with urlopen(req_dept, timeout=3.0) as resp:
                 dept_json = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(dept_json["ok"])
                 self.assertEqual(len(dept_json["departments"]), 6)
 
-            with urlopen(f"http://127.0.0.1:{port}/v2/audit", timeout=3.0) as resp:
+            req_audit = Request(f"http://127.0.0.1:{port}/v2/audit", headers={"Authorization": "Bearer test-token-control-server-1234"})
+            with urlopen(req_audit, timeout=3.0) as resp:
                 audit_json = json.loads(resp.read().decode("utf-8"))
                 self.assertIn("[REDACTED]", json.dumps(audit_json))
                 self.assertNotIn("sk-verysecretkeyvalue12345678", json.dumps(audit_json))
@@ -175,7 +178,7 @@ class SelfManagementV2Tests(unittest.TestCase):
                     "target_path": str(secret_sample),
                     "reason": "Uji gerbang hapus dari APK",
                 }).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "Authorization": "Bearer test-token-control-server-1234"},
                 method="POST",
             )
             with urlopen(req, timeout=3.0) as resp:

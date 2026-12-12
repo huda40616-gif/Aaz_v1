@@ -596,19 +596,19 @@ class AazRuntimeGateway(
                 capabilities = listOf("offline-gguf", "arm64")
             )
             val controlState = WorkerAdapterState(
-                workerId = "control_server",
-                displayName = "Control Server",
-                adapterType = "AAZ v2 API",
-                endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
+                workerId = "gateway_v1",
+                displayName = "Gateway AAZ v1",
+                adapterType = "Gateway v1 API (Bearer)",
+                endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v1/health",
                 enabled = true,
                 healthy = controlReachable,
                 availability = if (controlReachable) WorkerAvailability.ONLINE else WorkerAvailability.OFFLINE,
                 detail = if (controlReachable) {
-                    "Control Server v2 sinkron (heal & delete gate)."
+                    "Gateway v1 terhubung (tugas, approval, audit, perangkat)."
                 } else {
-                    "Control Server offline; mode SQLite lokal APK tetap aktif."
+                    "Gateway v1 offline; chat biasa ditandai sebagai fallback langsung."
                 },
-                capabilities = listOf("self-heal", "delete-gate", "audit")
+                capabilities = listOf("tasks", "approvals", "audit", "device")
             )
 
             val workers = listOf(
@@ -644,7 +644,7 @@ class AazRuntimeGateway(
                 enabled = true,
                 healthy = false,
                 availability = WorkerAvailability.STANDBY,
-                detail = "Siaga opsional; izin penyimpanan belum dibuka.",
+                detail = "Siaga opsional; aplikasi tidak meminta izin penyimpanan luas.",
                 capabilities = listOf("inbox-ipc", "opencode-daemon")
             )
         }

@@ -63,11 +63,11 @@ class AndroidAppScaffoldTest(unittest.TestCase):
         self.assertIn("minSdk = 26", app_gradle)
         self.assertIn("targetSdk = 35", app_gradle)
         self.assertIn("compose = true", app_gradle)
-        self.assertIn("buildConfig = true", app_gradle)
+        self.assertIn("buildConfig = false", app_gradle)  # tidak ada secret tertanam APK
 
         manifest = (ANDROID_ROOT / "app/src/main/AndroidManifest.xml").read_text(encoding="utf-8")
         self.assertIn("android.permission.INTERNET", manifest)
-        self.assertIn("com.termux.permission.RUN_COMMAND", manifest)
+        self.assertNotIn("com.termux.permission.RUN_COMMAND", manifest)  # permission minimum
         self.assertIn('android:usesCleartextTraffic="false"', manifest)
         self.assertIn('android:networkSecurityConfig="@xml/network_security_config"', manifest)
         self.assertIn("AazWatchdogService", manifest)
@@ -88,7 +88,7 @@ class AndroidAppScaffoldTest(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8080/v1/chat/completions", ai_provider)
         self.assertIn('DEFAULT_MODEL = "auto"', ai_provider)
         self.assertIn("nvidia/nemotron-3.5-lightning:free", ai_provider)
-        self.assertIn("BuildConfig.FREELLMAPI_API_KEY", ai_provider)
+        self.assertNotIn("BuildConfig.FREELLMAPI_API_KEY", ai_provider)
 
     def test_bak_files_isolated_from_active_app_and_gitignore_clean(self) -> None:
         settings_gradle = (ANDROID_ROOT / "settings.gradle.kts").read_text(encoding="utf-8")

@@ -70,7 +70,7 @@ class SecretVault(context: Context) {
     @Volatile
     private var inMemoryGatewayToken: String = ""
 
-    fun loadApiKey(defaultFallback: String = BuildConfig.FREELLMAPI_API_KEY): String {
+    fun loadApiKey(defaultFallback: String = ""): String {
         val stored = try {
             prefs?.getString(KEY_API_TOKEN, null)
         } catch (e: Exception) {

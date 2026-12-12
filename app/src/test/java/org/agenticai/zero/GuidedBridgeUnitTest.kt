@@ -262,7 +262,10 @@ class GuidedBridgeUnitTest {
             val stateOk = viewModel.uiState.value
             assertFalse(stateOk.isRunning)
             assertEquals("Jawaban asli dari server lokal", stateOk.resultText)
-            assertNull(stateOk.usedFallbackNotice)
+            // Tanpa token gateway, chat biasa lanjut langsung TAPI ditandai
+            // jelas sebagai fallback tanpa governance gateway.
+            assertTrue(stateOk.usedFallbackNotice?.contains("tanpa governance gateway") == true)
+            assertTrue(stateOk.gatewayNotice?.contains("LANGSUNG ke FreeLLMAPI") == true)
             assertFalse(stateOk.resultText.contains("Respons Contoh"))
             assertFalse(stateOk.logs.any { it.message.contains("Respons Contoh", ignoreCase = true) })
             assertEquals("Bearer test-bearer-token", receivedAuthHeaders.single())

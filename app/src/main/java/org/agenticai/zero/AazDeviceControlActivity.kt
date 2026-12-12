@@ -22,6 +22,7 @@ import android.widget.Toast
 class AazDeviceControlActivity : Activity() {
 
     private lateinit var statusView: TextView
+    private lateinit var gatewayStatusView: TextView
     private lateinit var tokenInput: EditText
     private lateinit var aiStatusView: TextView
 
@@ -55,13 +56,21 @@ class AazDeviceControlActivity : Activity() {
             text = "Simpan token & mulai bridge"
             setOnClickListener {
                 vault.saveGatewayToken(tokenInput.text.toString())
-                AazDeviceBridge.start(applicationContext)
+                AazDeviceBridge.restart(applicationContext)
                 Toast.makeText(
                     this@AazDeviceControlActivity,
                     "Token tersimpan. Bridge polling 127.0.0.1:3002.",
                     Toast.LENGTH_SHORT).show()
                 refreshStatus()
             }
+        })
+        gatewayStatusView = TextView(this).apply {
+            text = "Status gateway/perangkat: belum dicek."
+        }
+        layout.addView(gatewayStatusView)
+        layout.addView(Button(this).apply {
+            text = "Cek status gateway & perangkat"
+            setOnClickListener { checkGatewayStatus() }
         })
         layout.addView(Button(this).apply {
             text = "Buka Agentic AI studio"
@@ -135,12 +144,63 @@ class AazDeviceControlActivity : Activity() {
 
     private fun refreshStatus() {
         val enabled = AazDeviceControlService.isEnabled
-        statusView.text = if (enabled) {
-            "Status: AccessibilityService AKTIF. Bridge: " +
-                if (AazDeviceBridge.isRunning) "berjalan." else "berhenti."
+        val bridgeText = if (AazDeviceBridge.isRunning) "berjalan" else "berhenti"
+        val registeredText = if (AazDeviceBridge.registered) {
+            "perangkat TERDAFTAR di gateway"
         } else {
-            "Status: AccessibilityService BELUM aktif. " +
-                "Aktifkan lewat tombol Setelan Aksesibilitas di bawah."
+            "perangkat belum terdaftar di gateway"
         }
+        statusView.text = if (enabled) {
+            "Status: AccessibilityService AKTIF. Bridge: $bridgeText, $registeredText."
+        } else {
+            "Status: AccessibilityService BELUM aktif. Bridge: $bridgeText, " +
+                "$registeredText. Aktifkan lewat tombol Setelan Aksesibilitas di bawah."
+        }
+    }
+
+    /** Cek nyata GET /v1/health + GET /v1/device/status (Bearer). */
+    private fun checkGatewayStatus() {
+        gatewayStatusView.text = "Status gateway/perangkat: sedang memeriksa..."
+        val vault = SecretVault(this)
+        Thread {
+            val client = AazGatewayV1Client(
+                tokenProvider = { vault.loadGatewayToken() },
+                ioDispatcher = kotlinx.coroutines.Dispatchers.IO
+            )
+            val message = kotlinx.coroutines.runBlocking {
+                val health = client.health()
+                if (health.isFailure) {
+                    "Gateway OFFLINE: tidak terjangkau di 127.0.0.1:3002. " +
+                        "Jalankan gateway di Termux (mis. aaz-on), lalu cek lagi."
+                } else {
+                    val deviceResult = client.deviceStatus()
+                    deviceResult.fold(
+                        onSuccess = { root ->
+                            val device = root.optJSONObject("device")
+                            val registered = device?.optBoolean("registered", false) ?: false
+                            val accessibility =
+                                device?.optBoolean("accessibility_enabled", false) ?: false
+                            val lastSeen = device?.optString("last_seen_at", "").orEmpty()
+                            if (registered) {
+                                "Gateway HEALTHY. Perangkat TERDAFTAR" +
+                                    (if (accessibility) ", AccessibilityService aktif" else ", AccessibilityService belum aktif") +
+                                    (if (lastSeen.isNotBlank() && lastSeen != "null") ", terakhir terlihat $lastSeen." else ".")
+                            } else {
+                                "Gateway HEALTHY, tetapi perangkat BELUM terdaftar. " +
+                                    "Simpan token yang benar lalu tunggu bridge mendaftar."
+                            }
+                        },
+                        onFailure = { err ->
+                            "Gateway hidup, tetapi status perangkat gagal: " +
+                                SecretRedactor.redact(err.message ?: "error tidak diketahui")
+                        }
+                    )
+                }
+            }
+            runOnUiThread {
+                gatewayStatusView.text = message
+                refreshStatus()
+            }
+        }.start()
     }
 }

@@ -29,7 +29,8 @@ data class AiProviderConfig(
     val endpoint: String = DEFAULT_ENDPOINT,
     val llamaFallbackEndpoint: String = DEFAULT_LLAMA_FALLBACK_ENDPOINT,
     val enableOfflineLlamaFallback: Boolean = true,
-    val apiKey: String = BuildConfig.FREELLMAPI_API_KEY,
+    // Hanya dari input Owner -> Secret Vault; tidak ada default tertanam APK.
+    val apiKey: String = "",
     val customHeadersRaw: String = "",
     val model: String = DEFAULT_MODEL,
     val connectTimeoutMs: Int = 15_000,
@@ -234,10 +235,8 @@ class OpenAiCompatibleHttpProvider(
                 if (statusCode == 401 || statusCode == 403) {
                     val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
-                    val keyHint = if (request.config.apiKey.isBlank() ||
-                        request.config.apiKey == "MY_FREELLMAPI_API_KEY"
-                    ) {
-                        " Pastikan FREELLMAPI_API_KEY sudah diisi di brankas terenkripsi atau Secrets."
+                    val keyHint = if (request.config.apiKey.isBlank()) {
+                        " Isi API key FreeLLMAPI di pengaturan Penyedia AI (tersimpan terenkripsi di perangkat)."
                     } else {
                         ""
                     }

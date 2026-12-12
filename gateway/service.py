@@ -87,6 +87,11 @@ class AazCoreService:
                 return {"status": "HEALTHY" if resp.status == 200 else "DEGRADED",
                         "detail": f"HTTP {resp.status}"}
         except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                # Layanan hidup tetapi probe tanpa kredensial: bukan mati,
+                # bukan DEGRADED. Aplikasi pemegang key yang membuktikan.
+                return {"status": "AUTH_REQUIRED",
+                        "detail": f"HTTP {exc.code}; layanan hidup, probe tanpa auth"}
             note = "rate limit 429; tidak di-retry" if exc.code == 429 else f"HTTP {exc.code}"
             return {"status": "DEGRADED", "detail": note}
         except (urllib.error.URLError, TimeoutError, OSError) as exc:

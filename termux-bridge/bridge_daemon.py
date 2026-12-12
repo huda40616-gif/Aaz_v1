@@ -35,7 +35,7 @@ DEFAULT_IPC_DIR = "/storage/emulated/0/guided_bridge"
 DEFAULT_WORK_DIR = str(Path.home() / "tmp" / "guided_bridge")
 DEFAULT_PROXY_URL = "http://127.0.0.1:3001"
 DEFAULT_PROXY_HEALTH = "http://127.0.0.1:3001/health"
-DEFAULT_PROXY_API_KEY = "sk-local-freellmapi"
+# Tidak ada default API key: wajib dari env/file Owner (fail-closed).
 DEFAULT_OPENCODE_BIN = "aaz-opencode"
 DEFAULT_MODEL_ID = "openai/gpt-4o-mini"
 
@@ -118,8 +118,18 @@ class BridgeConfig:
         api_key = (
             os.environ.get("AAZ_PROXY_API_KEY")
             or os.environ.get("OPENAI_API_KEY")
-            or DEFAULT_PROXY_API_KEY
         )
+        if not api_key:
+            key_file = Path(os.environ.get(
+                "AAZ_PROXY_API_KEY_FILE",
+                str(Path.home() / ".config" / "aaz" / "freellmapi.key"))).expanduser()
+            if key_file.is_file():
+                api_key = key_file.read_text(encoding="utf-8").strip()
+        if not api_key:
+            raise RuntimeError(
+                "AAZ_PROXY_API_KEY belum disetel (atau file "
+                "~/.config/aaz/freellmapi.key tidak ada); bridge menolak "
+                "start tanpa key Owner (fail-closed, tidak ada default).")
         opencode_bin = os.environ.get("AAZ_OPENCODE_BIN", DEFAULT_OPENCODE_BIN)
         model_id = os.environ.get("AAZ_MODEL_ID", DEFAULT_MODEL_ID)
         return cls(

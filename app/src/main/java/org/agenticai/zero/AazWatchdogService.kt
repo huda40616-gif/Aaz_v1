@@ -18,8 +18,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Layanan latar belakang ringan untuk memantau kesehatan FreeLLMAPI (127.0.0.1:3001)
- * dan memicu pemulihan otomatis di Termux tanpa mengonsumsi baterai berlebihan.
+ * Layanan latar belakang ringan untuk memantau kesehatan FreeLLMAPI
+ * (127.0.0.1:3001) dan Gateway v1 (127.0.0.1:3002). Hanya probe baca;
+ * tidak menjalankan perintah Termux dan tidak memanggil endpoint mutasi.
  */
 class AazWatchdogService : Service() {
 
@@ -33,7 +34,7 @@ class AazWatchdogService : Service() {
         ensureNotificationChannel()
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AAZ v2 Penjaga Layanan")
-            .setContentText("Memantau kesehatan FreeLLMAPI & memulihkan otomatis.")
+            .setContentText("Memantau kesehatan FreeLLMAPI & Gateway AAZ v1.")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setSilent(true)
@@ -54,17 +55,16 @@ class AazWatchdogService : Service() {
         if (watchdogJob?.isActive != true) {
             watchdogJob = serviceScope.launch {
                 while (isActive) {
-                    val primary = controlClient.probeEndpoint(
+                    controlClient.probeEndpoint(
                         serviceId = "freellmapi",
                         label = "FreeLLMAPI",
                         urlString = "http://127.0.0.1:3001/health"
                     )
-                    if (!primary.healthy) {
-                        val healed = controlClient.triggerBackendAutoHeal()
-                        if (healed.isFailure) {
-                            controlClient.dispatchTermuxAutoRecover(applicationContext)
-                        }
-                    }
+                    controlClient.probeEndpoint(
+                        serviceId = "gateway_v1",
+                        label = "Gateway AAZ v1",
+                        urlString = "http://127.0.0.1:3002/v1/health"
+                    )
                     delay(WATCHDOG_INTERVAL_MS)
                 }
             }

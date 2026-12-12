@@ -1,7 +1,6 @@
 package org.agenticai.zero
 
 import android.content.Context
-import android.content.Intent
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,41 +23,13 @@ enum class ServiceState(val label: String) {
 }
 
 /**
- * Peluncur layanan Termux latar belakang via `com.termux.RUN_COMMAND`.
- * Memerlukan `allow-external-apps=true` di `~/.termux/termux.properties` serta izin
- * `com.termux.permission.RUN_COMMAND` di AndroidManifest.xml.
+ * Peluncur Termux otomatis DINONAKTIFKAN: perintah lama menjalankan control
+ * server v2 tanpa autentikasi. Pemulihan layanan dilakukan Owner di Termux
+ * (mis. skrip aaz-on) dan statusnya dibaca lewat probe gateway v1.
  */
 object TermuxLauncher {
-    fun startFreeLlmApi(context: Context): Boolean {
-        val appCtx = context.applicationContext
-        return try {
-            val runIntent = Intent("com.termux.RUN_COMMAND").apply {
-                setClassName("com.termux", "com.termux.app.RunCommandService")
-                putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-                putExtra(
-                    "com.termux.RUN_COMMAND_ARGUMENTS",
-                    arrayOf(
-                        "-lc",
-                        "python3 -m self_management.control_server --heal-once >/dev/null 2>&1 || true"
-                    )
-                )
-                putExtra(
-                    "com.termux.RUN_COMMAND_WORKDIR",
-                    "/data/data/com.termux/files/home/agentic-ai-zero-pilot-work"
-                )
-                putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-            }
-            val resolved = appCtx.packageManager.resolveService(runIntent, 0)
-            if (resolved != null) {
-                appCtx.startService(runIntent)
-                true
-            } else {
-                false
-            }
-        } catch (e: Exception) {
-            false
-        }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun startFreeLlmApi(context: Context): Boolean = false
 }
 
 /**

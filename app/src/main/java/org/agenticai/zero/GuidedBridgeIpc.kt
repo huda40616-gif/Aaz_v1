@@ -1,11 +1,7 @@
 package org.agenticai.zero
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Environment
-import androidx.core.content.ContextCompat
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,21 +27,14 @@ object GuidedBridgeConstants {
 }
 
 object GuidedBridgePermissionHelper {
-    fun hasStorageAccessPermission(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            val readGranted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
-            val writeGranted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
-            readGranted && writeGranted
-        }
-    }
+    /**
+     * Aplikasi tidak lagi meminta izin penyimpanan luas
+     * (MANAGE_EXTERNAL_STORAGE dicabut dari manifest). Snapshot file IPC
+     * guided_bridge bersifat opsional dan tidak tersedia tanpa izin itu;
+     * jalur utama adalah gateway HTTP loopback + penyimpanan privat.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun hasStorageAccessPermission(context: Context): Boolean = false
 }
 
 sealed class BridgeIpcEvent {

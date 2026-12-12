@@ -3,10 +3,8 @@ package org.agenticai.zero
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -14,9 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -26,7 +21,9 @@ import org.agenticai.zero.ui.theme.AazGuidedBridgeTheme
 class MainActivity : ComponentActivity() {
 
     private val bridgeViewModel: GuidedBridgeViewModel by viewModels()
-    private var hasStoragePermissionState by mutableStateOf(false)
+    // Tanpa izin penyimpanan luas: snapshot file IPC opsional tidak dipakai;
+    // jalur utama gateway HTTP loopback + penyimpanan privat aplikasi.
+    private val hasStoragePermissionState = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -34,23 +31,6 @@ class MainActivity : ComponentActivity() {
         if (granted) {
             startWatchdogServiceSafely()
         }
-    }
-
-    private val legacyStoragePermissionsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val allGranted = results.values.all { it }
-        val currentPermission = allGranted || GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
-        hasStoragePermissionState = currentPermission
-        bridgeViewModel.refresh(currentPermission)
-    }
-
-    private val settingsPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        val currentPermission = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
-        hasStoragePermissionState = currentPermission
-        bridgeViewModel.refresh(currentPermission)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,6 +42,7 @@ class MainActivity : ComponentActivity() {
         DisplayRefreshHelper.applyPreferredRefreshRate(this)
 
         bridgeViewModel.attachSecretVault(SecretVault(this))
+        bridgeViewModel.attachPersistence(applicationContext)
         bridgeViewModel.attachApprovalRepository(
             ApprovalRepository(
                 context = applicationContext,
@@ -73,10 +54,6 @@ class MainActivity : ComponentActivity() {
         AazDeviceBridge.start(applicationContext)
         ensureNotificationsAndWatchdog()
 
-        hasStoragePermissionState = GuidedBridgePermissionHelper.hasStorageAccessPermission(this)
-        if (hasStoragePermissionState) {
-            bridgeViewModel.refresh(true)
-        }
 
         setContent {
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -84,11 +61,7 @@ class MainActivity : ComponentActivity() {
                 val observer = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         DisplayRefreshHelper.applyPreferredRefreshRate(this@MainActivity)
-                        val updatedPermission = GuidedBridgePermissionHelper.hasStorageAccessPermission(
-                            this@MainActivity
-                        )
-                        hasStoragePermissionState = updatedPermission
-                        bridgeViewModel.refresh(updatedPermission)
+                        bridgeViewModel.refresh(hasStoragePermissionState)
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -101,8 +74,8 @@ class MainActivity : ComponentActivity() {
                 GuidedBridgeAllInOne(
                     viewModel = bridgeViewModel,
                     hasStoragePermission = hasStoragePermissionState,
-                    onRequestStoragePermission = { requestStorageAccess() },
-                    onOpenPermissionSettings = { openAppOrAllFilesSettings() }
+                    onRequestStoragePermission = { bridgeViewModel.refresh(false) },
+                    onOpenPermissionSettings = { bridgeViewModel.refresh(false) }
                 )
             }
         }
@@ -135,60 +108,4 @@ class MainActivity : ComponentActivity() {
         bridgeViewModel.setWatchdogRunning(started)
     }
 
-    private fun requestStorageAccess() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            openAppOrAllFilesSettings()
-        } else {
-            val shouldOpenAppDetails = !shouldShowRequestPermissionRationale(
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) && !shouldShowRequestPermissionRationale(
-                Manifest.permission.READ_EXTERNAL_STORAGE
-            )
-            val launched = runCatching {
-                legacyStoragePermissionsLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.READ_EXTERNAL_STORAGE,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    )
-                )
-            }.isSuccess
-
-            if (!launched || shouldOpenAppDetails) {
-                if (!launched) openAppDetailsSettings()
-            }
-        }
-    }
-
-    private fun openAppOrAllFilesSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appSpecificIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = Uri.fromParts("package", packageName, null)
-            }
-            val launchedSpecific = runCatching {
-                settingsPermissionLauncher.launch(appSpecificIntent)
-            }.isSuccess
-
-            if (!launchedSpecific) {
-                val launchedGeneral = runCatching {
-                    settingsPermissionLauncher.launch(
-                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                    )
-                }.isSuccess
-                if (!launchedGeneral) {
-                    openAppDetailsSettings()
-                }
-            }
-        } else {
-            openAppDetailsSettings()
-        }
-    }
-
-    private fun openAppDetailsSettings() {
-        runCatching {
-            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", packageName, null)
-            }
-            settingsPermissionLauncher.launch(intent)
-        }
-    }
 }

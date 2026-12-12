@@ -148,6 +148,7 @@ fun GuidedBridgeAllInOne(
         onApproveDelete = { viewModel.decideDeleteRequest(it, approve = true) },
         onRejectDelete = { viewModel.decideDeleteRequest(it, approve = false) },
         onExecuteApprovedDelete = { viewModel.executeDeleteRequest(it) },
+        onDecideGatewayApproval = { id, approve -> viewModel.decideGatewayApproval(id, approve) },
         modifier = modifier
     )
 }
@@ -179,6 +180,7 @@ fun AgenticStudioScreen(
     onApproveDelete: (String) -> Unit = {},
     onRejectDelete: (String) -> Unit = {},
     onExecuteApprovedDelete: (String) -> Unit = {},
+    onDecideGatewayApproval: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(
@@ -268,6 +270,7 @@ fun AgenticStudioScreen(
                         onApprove = onApproveDelete,
                         onReject = onRejectDelete,
                         onExecuteApproved = onExecuteApprovedDelete,
+                        onDecideGatewayApproval = onDecideGatewayApproval,
                         modifier = Modifier.weight(1f)
                     )
                 }

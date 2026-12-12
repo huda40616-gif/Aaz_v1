@@ -28,10 +28,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +43,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
 import org.agenticai.zero.ui.theme.StudioBlueBright
@@ -249,11 +248,19 @@ fun ServicesAndAutoHealPanel(
 @Composable
 fun FreeLlmSetupPanel(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var aiStatus by remember {
         mutableStateOf("Status AI: belum dicek. Ketuk \"Cek Status AI\".")
     }
     var checking by remember { mutableStateOf(false) }
+    var checkRequest by remember { mutableStateOf(0) }
+    LaunchedEffect(checkRequest) {
+        if (checkRequest > 0) {
+            aiStatus = withContext(Dispatchers.IO) {
+                FreeLlmSetup.checkStatusBlocking()
+            }
+            checking = false
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -311,12 +318,7 @@ fun FreeLlmSetupPanel(modifier: Modifier = Modifier) {
                 onClick = {
                     checking = true
                     aiStatus = "Status AI: sedang memeriksa FreeLLMAPI..."
-                    scope.launch {
-                        aiStatus = withContext(Dispatchers.IO) {
-                            FreeLlmSetup.checkStatusBlocking()
-                        }
-                        checking = false
-                    }
+                    checkRequest += 1
                 },
                 enabled = !checking,
                 modifier = Modifier

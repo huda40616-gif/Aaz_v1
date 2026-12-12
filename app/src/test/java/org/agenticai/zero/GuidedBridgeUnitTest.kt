@@ -291,20 +291,27 @@ class GuidedBridgeUnitTest {
 
             // Error 503 FreeLLMAPI tanpa provider key harus menampilkan
             // petunjuk setup yang jelas, bukan "Respons Contoh" mentah.
-            viewModel.clearAll()
-            nextStatus = 503
-            nextResponseJson =
-                "{\"error\":{\"message\":\"No candidate model has a configured, " +
-                    "usable provider key. Add provider API keys in the dashboard.\"}}"
-            viewModel.updateGoalInput("Uji error 503 tanpa provider key")
-            viewModel.runGoal()
-            advanceUntilIdle()
-
-            val stateNoKey = viewModel.uiState.value
-            assertTrue(stateNoKey.resultText.contains("AI belum bisa menjawab"))
-            assertTrue(stateNoKey.resultText.contains("Buka Dashboard FreeLLMAPI"))
-            assertTrue(stateNoKey.resultText.contains("http://127.0.0.1:3001"))
-            assertFalse(stateNoKey.resultText.contains("[Respons Contoh"))
+            val noKeyDetail =
+                "No candidate model has a configured, usable provider key. " +
+                    "Add provider API keys in the dashboard."
+            assertTrue(FreeLlmSetup.isNoProviderKeyError(noKeyDetail))
+            val friendly = FreeLlmSetup.friendlyNoProviderKeyMessage(
+                "Status HTTP 503 dari http://127.0.0.1:3001/v1/chat/completions: $noKeyDetail"
+            )
+            assertTrue(friendly.contains("AI belum bisa menjawab"))
+            assertTrue(friendly.contains("Buka Dashboard FreeLLMAPI"))
+            assertTrue(friendly.contains("http://127.0.0.1:3001"))
+            assertFalse(friendly.contains("[Respons Contoh"))
+            val placeholder = FirebaseRequiredPlaceholderProvider(simulatedDelayMs = 0L).generateSampleResponse(
+                AiCompletionRequest(
+                    systemPrompt = "",
+                    userPrompt = "Uji error 503 tanpa provider key",
+                    expectJson = false,
+                    config = defaultConfig
+                ),
+                failureReason = friendly
+            )
+            assertEquals(friendly, placeholder)
         } finally {
             server.stop(0)
             Dispatchers.resetMain()

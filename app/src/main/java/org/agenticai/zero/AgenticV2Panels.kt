@@ -126,7 +126,7 @@ fun ServicesAndAutoHealPanel(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Status nyata dari probe: Gateway v1 (3002) · FreeLLMAPI (3001) · llama.cpp (8080). Pemulihan layanan oleh Owner di Termux.",
+                    text = "Alur Pemulihan Aman: Health Monitor -> Self Repair -> Backup -> Working Copy -> Test -> Commit/Rollback",
                     color = StudioBlueBright,
                     fontSize = 11.sp,
                     fontFamily = JetBrainsMonoFontFamily,
@@ -141,8 +141,6 @@ fun ServicesAndAutoHealPanel(
                 )
             }
         }
-
-        GatewayStatusCard(state = state)
 
         RuntimeGatewayCard(
             state = state,
@@ -197,52 +195,6 @@ fun ServicesAndAutoHealPanel(
                         color = StudioTextPrimary,
                         fontSize = 12.sp
                     )
-                }
-            }
-        }
-
-        Text(
-            text = "Riwayat Tugas Gateway",
-            color = StudioTextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (state.taskHistory.isEmpty()) {
-            Text(
-                text = "Belum ada tugas gateway tercatat. Jalankan tujuan di Studio; tugas Zero/Multi didaftarkan ke gateway dan riwayatnya tersimpan di perangkat.",
-                color = StudioTextSecondary,
-                fontSize = 12.sp
-            )
-        } else {
-            state.taskHistory.take(15).forEach { item ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(StudioPanelElevated)
-                        .border(1.dp, StudioPanelBorder, RoundedCornerShape(10.dp))
-                        .padding(10.dp)
-                        .testTag("gateway_task_history_${item.taskId.take(8)}"),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = "${item.status} · ${item.department} · ${item.mode} · ${item.taskId.take(8)}",
-                        color = StudioBlueBright,
-                        fontSize = 11.sp,
-                        fontFamily = JetBrainsMonoFontFamily
-                    )
-                    Text(
-                        text = SecretRedactor.redact(item.goal),
-                        color = StudioTextPrimary,
-                        fontSize = 12.sp
-                    )
-                    if (item.summary.isNotBlank()) {
-                        Text(
-                            text = SecretRedactor.redact(item.summary),
-                            color = StudioTextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
                 }
             }
         }
@@ -392,67 +344,6 @@ fun FreeLlmSetupPanel(modifier: Modifier = Modifier) {
     }
 }
 
-/** Panel status Gateway/FreeLLMAPI/llama/model/perangkat dari probe nyata. */
-@Composable
-private fun GatewayStatusCard(
-    state: AgenticStudioUiState,
-    modifier: Modifier = Modifier
-) {
-    val panel = state.gatewayPanel
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(StudioPanelElevated)
-            .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
-            .padding(12.dp)
-            .testTag("gateway_status_card"),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Text(
-            text = "Gateway & Perangkat",
-            color = StudioTextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = "Gateway v1 (3002): ${panel.gatewayLabel} · FreeLLMAPI (3001): " +
-                "${panel.freeLlmLabel} · llama.cpp (8080): ${panel.llamaLabel}",
-            color = StudioBlueBright,
-            fontSize = 12.sp,
-            fontFamily = JetBrainsMonoFontFamily,
-            lineHeight = 17.sp
-        )
-        Text(
-            text = "Model: ${panel.modelLabel} · Approval menunggu: ${panel.pendingApprovals}" +
-                if (panel.lastTaskLabel.isNotBlank()) " · ${panel.lastTaskLabel}" else "",
-            color = StudioTextPrimary,
-            fontSize = 12.sp
-        )
-        Text(
-            text = SecretRedactor.redact(panel.gatewayDetail),
-            color = StudioTextSecondary,
-            fontSize = 12.sp
-        )
-        Text(
-            text = (if (panel.deviceRegistered) "Perangkat: TERDAFTAR. " else "Perangkat: BELUM terdaftar. ") +
-                SecretRedactor.redact(panel.deviceDetail),
-            color = if (panel.deviceRegistered) StudioTextPrimary else StudioDangerSoft,
-            fontSize = 12.sp,
-            modifier = Modifier.testTag("gateway_device_status_text")
-        )
-        val notice = state.gatewayNotice
-        if (!notice.isNullOrBlank()) {
-            Text(
-                text = SecretRedactor.redact(notice),
-                color = StudioDangerSoft,
-                fontSize = 12.sp,
-                modifier = Modifier.testTag("gateway_notice_text")
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuntimeGatewayCard(
@@ -597,7 +488,6 @@ fun DeleteApprovalGatePanel(
     onApprove: (String) -> Unit,
     onReject: (String) -> Unit,
     onExecuteApproved: (String) -> Unit,
-    onDecideGatewayApproval: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -625,7 +515,7 @@ fun DeleteApprovalGatePanel(
                 .padding(10.dp)
         ) {
             Text(
-                text = "Aturan Keras: Agen dilarang menghapus berkas, folder, atau data secara otomatis. Usulan masuk gateway sebagai task WAITING_APPROVAL; gateway tidak mengeksekusi penghapusan bahkan setelah disetujui.",
+                text = "Aturan Keras: Agen dilarang menghapus berkas, folder, atau data secara otomatis. Setiap usulan ditahan pada status PENDING_OWNER_APPROVAL hingga Owner menyetujui.",
                 color = StudioDangerSoft,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
@@ -677,86 +567,6 @@ fun DeleteApprovalGatePanel(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
-            }
-        }
-
-
-        Text(
-            text = "Approval Center (Gateway)",
-            color = StudioTextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (state.gatewayApprovals.isEmpty()) {
-            Text(
-                text = "Tidak ada approval gateway yang menunggu. Periksa Layanan untuk menyegarkan dari gateway.",
-                color = StudioTextSecondary,
-                fontSize = 12.sp,
-                modifier = Modifier.testTag("empty_gateway_approvals_text")
-            )
-        } else {
-            state.gatewayApprovals.forEach { approval ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(StudioDangerBg)
-                        .border(1.dp, StudioDangerBorder, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
-                        .testTag("gateway_approval_card_${approval.id.take(8)}"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "${approval.actionType} \u00b7 risiko ${approval.risk} \u00b7 Rp${approval.costIdr}",
-                        color = StudioTextPrimary,
-                        fontSize = 13.sp,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (approval.targetPath.isNotBlank()) {
-                        Text(
-                            text = "Target: ${SecretRedactor.redact(approval.targetPath)}",
-                            color = StudioTextSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Text(
-                        text = SecretRedactor.redact(approval.reason),
-                        color = StudioTextSecondary,
-                        fontSize = 12.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
-                    ) {
-                        OutlinedButton(
-                            onClick = { onDecideGatewayApproval(approval.id, false) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("reject_gateway_approval_${approval.id.take(8)}"),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, StudioDangerBorder),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = StudioDangerSoft),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(text = stringResource(R.string.action_reject), fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = { onDecideGatewayApproval(approval.id, true) },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("approve_gateway_approval_${approval.id.take(8)}"),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = StudioBlueMain,
-                                contentColor = StudioTextPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(text = stringResource(R.string.action_approve), fontSize = 12.sp)
-                        }
-                    }
-                }
             }
         }
 

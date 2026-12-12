@@ -141,23 +141,6 @@ data class BridgeDaemonStatus(
     val available: Boolean = false
 )
 
-/**
- * Panel status nyata dari health check: Gateway v1 (3002), FreeLLMAPI
- * (3001), llama.cpp (8080), model, dan perangkat terdaftar. Label hanya
- * HEALTHY/DEGRADED/OFFLINE/UNKNOWN sesuai bukti probe terakhir.
- */
-data class GatewayPanelState(
-    val gatewayLabel: String = "UNKNOWN",
-    val gatewayDetail: String = "Belum dicek. Ketuk Periksa Layanan.",
-    val freeLlmLabel: String = "UNKNOWN",
-    val llamaLabel: String = "UNKNOWN",
-    val modelLabel: String = "auto",
-    val deviceRegistered: Boolean = false,
-    val deviceDetail: String = "Perangkat belum terdaftar di gateway.",
-    val pendingApprovals: Int = 0,
-    val lastTaskLabel: String = ""
-)
-
 data class AgenticStudioUiState(
     val activeTab: StudioTab = StudioTab.STUDIO,
     val mode: StudioMode = StudioMode.MULTI,
@@ -198,11 +181,7 @@ data class AgenticStudioUiState(
     val providerConfig: AiProviderConfig = AiProviderConfig(),
     val gatewaySnapshot: RuntimeGatewaySnapshot = RuntimeGatewaySnapshot(),
     val lastWorkerUsed: String = "",
-    val showProviderDialog: Boolean = false,
-    val gatewayPanel: GatewayPanelState = GatewayPanelState(),
-    val gatewayApprovals: List<GatewayApprovalInfo> = emptyList(),
-    val taskHistory: List<GatewayTaskHistoryItem> = emptyList(),
-    val gatewayNotice: String? = null
+    val showProviderDialog: Boolean = false
 ) {
     val pendingDeleteCount: Int
         get() = deleteApprovals.count {
@@ -298,11 +277,11 @@ object StudioDefaults {
             detail = "Worker OpenCode + Bridge Termux opsional; tahan-offline"
         ),
         ServiceStatusEntry(
-            serviceId = "gateway_v1",
-            label = "Gateway AAZ v1 (3002)",
-            endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v1/health",
+            serviceId = "control_server",
+            label = "Control Server AAZ v2",
+            endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
             healthy = false,
-            statusLabel = "UNKNOWN",
+            statusLabel = "MENUNGGU",
             detail = "Menunggu pemeriksaan awal"
         ),
         ServiceStatusEntry(
@@ -361,15 +340,15 @@ object StudioDefaults {
             capabilities = listOf("offline-gguf", "arm64")
         ),
         WorkerAdapterState(
-            workerId = "gateway_v1",
-            displayName = "Gateway AAZ v1",
-            adapterType = "Gateway v1 API (Bearer)",
-            endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v1/health",
+            workerId = "control_server",
+            displayName = "Control Server",
+            adapterType = "AAZ v2 API",
+            endpoint = "${AiProviderConfig.DEFAULT_CONTROL_BASE_URL}/v2/health",
             enabled = true,
             healthy = false,
             availability = WorkerAvailability.OFFLINE,
-            detail = "Governance tugas/approval/audit 127.0.0.1:3002",
-            capabilities = listOf("tasks", "approvals", "audit", "device")
+            detail = "Sinkronisasi opsional 127.0.0.1:3002",
+            capabilities = listOf("self-heal", "delete-gate", "audit")
         ),
         WorkerAdapterState(
             workerId = "termux_bridge",

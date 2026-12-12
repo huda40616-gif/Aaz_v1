@@ -70,7 +70,7 @@ data class GatewayStatusInfo(
  *
  * Jalur governance APK -> Gateway -> AAZ Core: tugas Studio (Zero/Multi)
  * didaftarkan lewat POST /v1/tasks, approval lewat /v1/approvals, status
- * lewat /v1/status, dan kontrol perangkat lewat /v1/device/*. Gateway
+ * lewat /v1/status, dan kontrol perangkat lewat endpoint /v1/device/. Gateway
  * deterministik (rencana + kebijakan + audit), BUKAN LLM: jawaban chat
  * tetap dari FreeLLMAPI lokal dan ditandai apa adanya di UI.
  * Token lokal wajib dikirim sebagai Bearer pada semua endpoint selain

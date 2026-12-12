@@ -35,7 +35,7 @@ data class ServiceProbeResult(
 /**
  * Probe kesehatan loopback tanpa kredensial (GET saja).
  *
- * Klien control server v2 lama (/v2/* tanpa autentikasi, termasuk heal dan
+ * Klien control server v2 lama (endpoint /v2/ tanpa autentikasi, termasuk heal dan
  * delete execute) SENGAJA dihapus dari APK: semua governance sekarang lewat
  * [AazGatewayV1Client] dengan Bearer token. Jangan tambahkan lagi endpoint
  * mutasi tanpa autentikasi di sini.

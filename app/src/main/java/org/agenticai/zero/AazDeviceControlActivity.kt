@@ -61,6 +61,17 @@ class AazDeviceControlActivity : Activity() {
             }
         })
         layout.addView(Button(this).apply {
+            text = "Buka Agentic AI studio"
+            setOnClickListener {
+                // Layar utama Studio berada di task terpisah (singleTask),
+                // jadi ini selalu membuka Studio, bukan layar token ini.
+                startActivity(Intent(
+                    this@AazDeviceControlActivity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            }
+        })
+        layout.addView(Button(this).apply {
             text = "Buka Setelan Aksesibilitas"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)

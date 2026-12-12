@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+import xml.etree.ElementTree as ET
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -135,6 +136,51 @@ class AndroidAppScaffoldTest(unittest.TestCase):
                     r"freellmapi-[0-9a-f]{16,}",
                     f"Ditemukan token API hardcoded pada {src.relative_to(REPO_ROOT)}",
                 )
+
+    def test_launcher_activities_use_separate_tasks(self) -> None:
+        # Regresi: dua ikon launcher dalam task yang sama membuat ikon
+        # "Agentic AI studio" menampilkan layar token Device Control
+        # (activity teratas task), bukan layar utama Studio.
+        android_ns = "{http://schemas.android.com/apk/res/android}"
+        manifest_path = ANDROID_ROOT / "app/src/main/AndroidManifest.xml"
+        root = ET.parse(manifest_path).getroot()
+        activities = {}
+        for activity in root.iter("activity"):
+            name = activity.get(f"{android_ns}name")
+            actions = {
+                action.get(f"{android_ns}name")
+                for action in activity.iter("action")
+            }
+            categories = {
+                category.get(f"{android_ns}name")
+                for category in activity.iter("category")
+            }
+            activities[name] = (activity, actions, categories)
+
+        for name in (".MainActivity", ".AazDeviceControlActivity"):
+            self.assertIn(name, activities)
+            activity, actions, categories = activities[name]
+            self.assertIn("android.intent.action.MAIN", actions, name)
+            self.assertIn("android.intent.category.LAUNCHER", categories, name)
+            self.assertEqual(
+                activity.get(f"{android_ns}launchMode"), "singleTask", name
+            )
+
+        main_affinity = activities[".MainActivity"][0].get(
+            f"{android_ns}taskAffinity"
+        )
+        device_affinity = activities[".AazDeviceControlActivity"][0].get(
+            f"{android_ns}taskAffinity"
+        )
+        self.assertEqual(device_affinity, "org.agenticai.zero.devicecontrol")
+        self.assertNotEqual(main_affinity, device_affinity)
+
+        device_control = (
+            ANDROID_ROOT
+            / "app/src/main/java/org/agenticai/zero/AazDeviceControlActivity.kt"
+        ).read_text(encoding="utf-8")
+        self.assertIn("Buka Agentic AI studio", device_control)
+        self.assertIn("MainActivity::class.java", device_control)
 
     def test_github_workflow_avoids_legacy_sdk_tools_and_deprecated_actions(self) -> None:
         wf_path = REPO_ROOT / ".github/workflows/build-android-apk.yml"

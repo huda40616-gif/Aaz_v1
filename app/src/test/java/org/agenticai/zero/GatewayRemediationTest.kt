@@ -2,6 +2,8 @@ package org.agenticai.zero
 
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.Collections
+import java.util.concurrent.Executors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -26,8 +28,17 @@ class GatewayRemediationTest {
     private fun startServer(
         handler: (path: String, auth: String?, body: String) -> Pair<Int, String>
     ): Pair<HttpServer, MutableList<Triple<String, String?, String>>> {
-        val received = mutableListOf<Triple<String, String?, String>>()
+        // Handler berjalan di thread server; daftar harus sinkron agar
+        // asersi di thread tes melihat semua request yang tercatat.
+        val received = Collections.synchronizedList(
+            mutableListOf<Triple<String, String?, String>>()
+        )
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        // Executor eksplisit (daemon): tanpa ini handler berjalan serial di
+        // thread dispatcher HttpServer dan bisa menahan stop()/request lain.
+        server.executor = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "gateway-test-server").apply { isDaemon = true }
+        }
         server.createContext("/") { exchange ->
             val body = exchange.requestBody.bufferedReader(Charsets.UTF_8).readText()
             val auth = exchange.requestHeaders.getFirst("Authorization")
@@ -69,7 +80,8 @@ class GatewayRemediationTest {
                     .isSuccess
             )
 
-            val byPath = received.associateBy { it.first }
+            val byPath = synchronized(received) { received.toList() }
+                .associateBy { it.first }
             assertNull(byPath["/v1/health"]?.second)
             assertEquals("Bearer token-uji-123456", byPath["/v1/tasks"]?.second)
             assertEquals("Bearer token-uji-123456", byPath["/v1/device/register"]?.second)
@@ -98,7 +110,7 @@ class GatewayRemediationTest {
             assertTrue(err.message!!.contains("Token gateway ditolak"))
             assertFalse(err.message!!.contains("token-rahasia-uji"))
             // Satu panggilan saja: tidak ada retry berulang.
-            assertEquals(1, received.size)
+            assertEquals(1, synchronized(received) { received.size })
         } finally {
             server.stop(0)
         }
@@ -117,7 +129,7 @@ class GatewayRemediationTest {
             assertTrue(result.isFailure)
             val err = result.exceptionOrNull() as GatewayException
             assertEquals(GatewayException.NO_TOKEN, err.code)
-            assertTrue(received.isEmpty())
+            assertTrue(synchronized(received) { received.isEmpty() })
         } finally {
             server.stop(0)
         }
@@ -126,8 +138,11 @@ class GatewayRemediationTest {
     @Test
     fun `timeout gateway menjadi error timeout yang jelas`() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "gateway-test-server").apply { isDaemon = true }
+        }
         server.createContext("/") { exchange ->
-            Thread.sleep(1_500)
+            Thread.sleep(2_500)
             val bytes = """{"ok":true}""".toByteArray(Charsets.UTF_8)
             runCatching {
                 exchange.sendResponseHeaders(200, bytes.size.toLong())
@@ -140,8 +155,8 @@ class GatewayRemediationTest {
                 tokenProvider = { "token-uji-123456" },
                 ioDispatcher = Dispatchers.IO,
                 gatewayBaseUrl = "http://127.0.0.1:${server.address.port}",
-                connectTimeoutMs = 1_000,
-                readTimeoutMs = 300
+                connectTimeoutMs = 2_000,
+                readTimeoutMs = 400
             )
             val result = client.status()
             assertTrue(result.isFailure)

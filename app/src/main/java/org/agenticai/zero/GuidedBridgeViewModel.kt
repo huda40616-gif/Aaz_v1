@@ -310,22 +310,24 @@ class GuidedBridgeViewModel(
             gatewayStatus == null -> "DEGRADED"
             else -> "HEALTHY"
         }
+        val status = gatewayStatus
         val gatewayDetail = when {
             !gatewayReachable ->
                 "Gateway tidak terjangkau di 127.0.0.1:3002. Jalankan gateway di Termux."
-            gatewayStatus == null -> redactActive(
+            status == null -> redactActive(
                 "Gateway hidup, tetapi status terautentikasi gagal: " +
                     (gatewayError?.message ?: "token belum disetel/ditolak.")
             )
-            else -> "Gateway v1 terhubung (readiness ${gatewayStatus.readiness}); " +
-                "${gatewayStatus.pendingApprovals} approval menunggu."
+            else -> "Gateway v1 terhubung (readiness ${status?.readiness}); " +
+                "${status?.pendingApprovals} approval menunggu."
         }
-        val registered = gatewayStatus?.deviceRegistered == true
+        val registered = status?.deviceRegistered == true
+        val lastSeenAt = status?.deviceLastSeenAt.orEmpty()
         val deviceDetail = when {
-            gatewayStatus == null -> "Status perangkat belum diketahui (gateway/token belum siap)."
+            status == null -> "Status perangkat belum diketahui (gateway/token belum siap)."
             registered -> "Perangkat terdaftar di gateway" +
-                (if (gatewayStatus.deviceAccessibilityEnabled) ", AccessibilityService aktif" else ", AccessibilityService belum aktif") +
-                (if (gatewayStatus.deviceLastSeenAt.isNotBlank()) ", terakhir terlihat ${gatewayStatus.deviceLastSeenAt}." else ".")
+                (if (status?.deviceAccessibilityEnabled == true) ", AccessibilityService aktif" else ", AccessibilityService belum aktif") +
+                (if (lastSeenAt.isNotBlank()) ", terakhir terlihat $lastSeenAt." else ".")
             else -> "Perangkat belum terdaftar di gateway. Simpan token di AAZ Device Control dan pastikan bridge berjalan."
         }
         return GatewayPanelState(

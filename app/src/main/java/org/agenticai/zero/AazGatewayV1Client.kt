@@ -325,6 +325,8 @@ class AazGatewayV1Client(
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val payload = obj.optJSONObject("payload")
+                val payloadPath = payload?.optString("path", "").orEmpty()
+                    .ifBlank { payload?.optString("target_path", "").orEmpty() }
                 out += GatewayApprovalInfo(
                     id = obj.optString("id", ""),
                     taskId = obj.optString("task_id", "").takeIf { it.isNotBlank() && it != "null" },
@@ -333,9 +335,7 @@ class AazGatewayV1Client(
                     risk = obj.optString("risk", ""),
                     costIdr = obj.optLong("cost_idr", 0L),
                     status = obj.optString("status", ""),
-                    targetPath = SecretRedactor.redact(
-                        payload?.optString("path", payload.optString("target_path", "")).orEmpty()
-                    ),
+                    targetPath = SecretRedactor.redact(payloadPath),
                     createdAt = obj.optString("created_at", "")
                 )
             }

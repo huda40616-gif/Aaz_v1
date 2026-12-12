@@ -284,10 +284,27 @@ class GuidedBridgeUnitTest {
             advanceUntilIdle()
 
             val stateErr = viewModel.uiState.value
-            assertTrue(stateErr.resultText.contains("[Respons Contoh"))
+            assertTrue(stateErr.resultText.contains("[AI belum menjawab"))
             assertTrue(stateErr.resultText.contains("502"))
             assertTrue(stateErr.usedFallbackNotice?.contains("502") == true)
             assertTrue(stateErr.logs.any { it.isError && it.message.contains("502") })
+
+            // Error 503 FreeLLMAPI tanpa provider key harus menampilkan
+            // petunjuk setup yang jelas, bukan "Respons Contoh" mentah.
+            viewModel.clearAll()
+            nextStatus = 503
+            nextResponseJson =
+                "{\"error\":{\"message\":\"No candidate model has a configured, " +
+                    "usable provider key. Add provider API keys in the dashboard.\"}}"
+            viewModel.updateGoalInput("Uji error 503 tanpa provider key")
+            viewModel.runGoal()
+            advanceUntilIdle()
+
+            val stateNoKey = viewModel.uiState.value
+            assertTrue(stateNoKey.resultText.contains("AI belum bisa menjawab"))
+            assertTrue(stateNoKey.resultText.contains("Buka Dashboard FreeLLMAPI"))
+            assertTrue(stateNoKey.resultText.contains("http://127.0.0.1:3001"))
+            assertFalse(stateNoKey.resultText.contains("[Respons Contoh"))
         } finally {
             server.stop(0)
             Dispatchers.resetMain()

@@ -1,5 +1,8 @@
 package org.agenticai.zero
 
+import android.content.Intent
+import android.net.Uri
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,14 +28,23 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.agenticai.zero.ui.theme.JetBrainsMonoFontFamily
 import org.agenticai.zero.ui.theme.StudioBlueBright
 import org.agenticai.zero.ui.theme.StudioBlueMain
@@ -136,6 +148,8 @@ fun ServicesAndAutoHealPanel(
             onSelectTarget = onSelectGatewayTarget
         )
 
+        FreeLlmSetupPanel()
+
         state.services.forEach { svc ->
             Column(
                 modifier = Modifier
@@ -223,6 +237,108 @@ fun ServicesAndAutoHealPanel(
                 }
             }
         }
+    }
+}
+
+
+/**
+ * Panel setup AI di Studio: jalan pintas ke dashboard FreeLLMAPI lokal
+ * untuk menambah API key provider gratis, plus cek status sederhana.
+ * Tanpa key itu chat gagal error 503; panel ini tidak menyimpan key.
+ */
+@Composable
+fun FreeLlmSetupPanel(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var aiStatus by remember {
+        mutableStateOf("Status AI: belum dicek. Ketuk \"Cek Status AI\".")
+    }
+    var checking by remember { mutableStateOf(false) }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StudioPanelElevated)
+            .border(1.dp, StudioPanelBorder, RoundedCornerShape(12.dp))
+            .padding(12.dp)
+            .testTag("freellm_setup_panel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Setup AI (FreeLLMAPI)",
+            color = StudioTextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = FreeLlmSetup.INSTRUCTIONS,
+            color = StudioTextSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse(FreeLlmSetup.DASHBOARD_URL)
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }.onFailure {
+                        aiStatus = "Browser tidak bisa dibuka. Buka manual: " +
+                            FreeLlmSetup.DASHBOARD_URL
+                    }
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("open_freellm_dashboard_button"),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = StudioBlueMain,
+                    contentColor = StudioTextPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = "Buka Dashboard FreeLLMAPI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    checking = true
+                    aiStatus = "Status AI: sedang memeriksa FreeLLMAPI..."
+                    scope.launch {
+                        aiStatus = withContext(Dispatchers.IO) {
+                            FreeLlmSetup.checkStatusBlocking()
+                        }
+                        checking = false
+                    }
+                },
+                enabled = !checking,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("check_ai_status_button"),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = if (checking) "Memeriksa..." else "Cek Status AI",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+        Text(
+            text = aiStatus,
+            color = StudioTextPrimary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.testTag("ai_status_text")
+        )
     }
 }
 

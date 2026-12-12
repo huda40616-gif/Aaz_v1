@@ -221,6 +221,14 @@ class OpenAiCompatibleHttpProvider(
                 }
                 if (statusCode != HttpURLConnection.HTTP_OK) {
                     val detail = SecretRedactor.redact(extractErrorMessage(rawBody))
+                    if (statusCode == 503 && FreeLlmSetup.isNoProviderKeyError(detail)) {
+                        // Jujur + bisa ditindaklanjuti Owner, bukan error mentah.
+                        throw AiProviderException.ServiceUnavailable(
+                            FreeLlmSetup.friendlyNoProviderKeyMessage(
+                                "Status HTTP 503 dari $resolvedUrl: $detail"
+                            )
+                        )
+                    }
                     val suffix = if (detail.isNotBlank()) ": $detail" else ""
                     throw AiProviderException.ServiceUnavailable(
                         "Status HTTP $statusCode dari $resolvedUrl$suffix."
@@ -382,9 +390,21 @@ class FirebaseRequiredPlaceholderProvider(
         val taskLine = extractSectionValue(request.userPrompt, "Tugas saat ini:")
         val prevLine = extractSectionValue(request.userPrompt, "Hasil langkah sebelumnya:")
 
+        // Error 503/no provider key: tampilkan penjelasan + langkah setup,
+        // bukan "Respons Contoh" mentah. Ini tetap kegagalan yang jujur,
+        // bukan jawaban AI dan bukan keberhasilan simulasi.
+        if (FreeLlmSetup.isNoProviderKeyError(failureReason)) {
+            val reason = failureReason.orEmpty().trim()
+            return if (reason.startsWith("AI belum bisa menjawab")) {
+                reason
+            } else {
+                FreeLlmSetup.friendlyNoProviderKeyMessage(reason)
+            }
+        }
+
         return buildString {
             if (!failureReason.isNullOrBlank()) {
-                appendLine("[Respons Contoh - Gagal memanggil endpoint AI langsung]")
+                appendLine("[AI belum menjawab - Gagal memanggil endpoint AI langsung]")
                 appendLine("Alasan kegagalan: ${SecretRedactor.redact(failureReason)}")
             } else {
                 appendLine("[Respons Contoh - Mode simulasi lokal]")
@@ -401,8 +421,10 @@ class FirebaseRequiredPlaceholderProvider(
                 appendLine("Konteks sebelumnya diringkas dan dilanjutkan ke tahap ini.")
             }
             append(
-                "Catatan: Pastikan layanan FreeLLMAPI lokal aktif di http://127.0.0.1:3001/v1/chat/completions " +
-                    "atau fallback offline llama.cpp di http://127.0.0.1:8080/v1/chat/completions."
+                "Catatan: Pastikan FreeLLMAPI berjalan di Termux, lalu buka " +
+                    "dashboard ${FreeLlmSetup.DASHBOARD_URL} untuk menambah API key " +
+                    "provider gratis (menu Providers/API Keys). Alternatif offline: " +
+                    "llama.cpp di http://127.0.0.1:8080/v1/chat/completions."
             )
         }.trim()
     }

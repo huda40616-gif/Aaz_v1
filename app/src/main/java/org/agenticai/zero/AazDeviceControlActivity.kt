@@ -2,6 +2,7 @@ package org.agenticai.zero
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -9,6 +10,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -21,6 +23,7 @@ class AazDeviceControlActivity : Activity() {
 
     private lateinit var statusView: TextView
     private lateinit var tokenInput: EditText
+    private lateinit var aiStatusView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,7 +86,45 @@ class AazDeviceControlActivity : Activity() {
                 "bisa membaca layar dan menjalankan aksi yang sudah kamu setujui. " +
                 "Kamu bisa mematikannya kapan saja dari Setelan yang sama."
         })
-        setContentView(layout)
+
+        // Panel setup AI: FreeLLMAPI butuh API key provider gratis dari
+        // Owner di dashboard lokal. Tanpa itu chat gagal error 503.
+        layout.addView(TextView(this).apply {
+            text = "Setup AI (FreeLLMAPI)"
+            textSize = 18f
+        })
+        layout.addView(TextView(this).apply { text = FreeLlmSetup.INSTRUCTIONS })
+        layout.addView(Button(this).apply {
+            text = "Buka Dashboard FreeLLMAPI"
+            setOnClickListener {
+                runCatching {
+                    startActivity(Intent(
+                        Intent.ACTION_VIEW, Uri.parse(FreeLlmSetup.DASHBOARD_URL))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure {
+                    Toast.makeText(
+                        this@AazDeviceControlActivity,
+                        "Browser tidak bisa dibuka. Buka manual: " +
+                            FreeLlmSetup.DASHBOARD_URL,
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+        })
+        aiStatusView = TextView(this).apply {
+            text = "Status AI: belum dicek. Ketuk \"Cek Status AI\"."
+        }
+        layout.addView(Button(this).apply {
+            text = "Cek Status AI"
+            setOnClickListener {
+                aiStatusView.text = "Status AI: sedang memeriksa FreeLLMAPI..."
+                Thread {
+                    val result = FreeLlmSetup.checkStatusBlocking()
+                    runOnUiThread { aiStatusView.text = result }
+                }.start()
+            }
+        })
+        layout.addView(aiStatusView)
+        setContentView(ScrollView(this).apply { addView(layout) })
         AazDeviceBridge.start(applicationContext)
     }
 

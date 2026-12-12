@@ -55,6 +55,36 @@ curl -s -H "Authorization: Bearer $AAZ_GATEWAY_TOKEN" http://127.0.0.1:3002/v1/s
 python3 -m unittest tests.test_gateway_v1 -v
 ```
 
+## Setup AI FreeLLMAPI (error 503 "no provider key")
+
+FreeLLMAPI (`127.0.0.1:3001`) hanya jembatan dan tidak membawa API key
+sendiri. Jika chat gagal HTTP 503 dengan pesan "No candidate model has a
+configured, usable provider key", artinya belum ada API key provider yang
+ditambahkan Owner di dashboard FreeLLMAPI. Ini bukan masalah token gateway
+atau aksesibilitas, dan AI memang belum bisa menjawab sampai key ditambah.
+
+Langkah Owner (gratis, sekali saja, copy-paste friendly):
+
+1. Pastikan FreeLLMAPI berjalan di Termux.
+2. Di APK, buka tab **Layanan & Heal** di Agentic AI studio, atau layar
+   **AAZ Device Control**, lalu ketuk **Buka Dashboard FreeLLMAPI**
+   (membuka `http://127.0.0.1:3001` di browser).
+3. Di dashboard, buka menu **Providers** atau **API Keys**.
+4. Tempel API key provider **gratis** milik Owner, lalu simpan.
+5. Pilih model gratisnya, kembali ke APK, ketuk **Cek Status AI**.
+6. Kirim prompt uji lagi. Sukses hanya terbukti bila chat benar-benar
+   menjawab dari model, bukan dari daftar model saja.
+
+Jangan bagikan API key ke siapa pun (termasuk chat/screenshot) dan jangan
+tanam key di APK/kode. Tombol **Cek Status AI** hanya membaca
+`GET http://127.0.0.1:3001/v1/models` tanpa mengirim key; daftar model yang
+muncul tidak membuktikan key sudah ada. Jika FreeLLMAPI tidak terhubung,
+jalankan dulu di Termux lalu cek lagi. Cek manual dari Termux:
+
+```sh
+curl -s http://127.0.0.1:3001/v1/models
+```
+
 ## BLOCKED / belum terverifikasi
 - Build APK lokal: Java/Gradle tidak ada di VM Muse; gunakan CI.
 - Worker AAZCrush/AAZOpenCode: binary tidak ada di VM; status dilaporkan

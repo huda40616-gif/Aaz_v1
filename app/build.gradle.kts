@@ -4,6 +4,7 @@ plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
@@ -61,13 +62,9 @@ android {
   }
   buildFeatures {
     compose = true
-    // BuildConfig dimatikan: tidak ada secret/nilai .env yang boleh tertanam di APK.
-    buildConfig = false
+    buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
-  // DIAGNOSTIK SEMENTARA CI 48994933331: jangan gagalkan build karena lint
-  // sampai laporan lint terbaca; kembalikan abortOnError=true setelahnya.
-  lint { abortOnError = false }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -81,9 +78,13 @@ android {
   }
 }
 
-// Secrets Gradle Plugin SENGAJA tidak dipakai: kredensial hanya dari input
-// Owner saat runtime dan disimpan di Secret Vault terenkripsi, tidak pernah
-// dibaca dari .env atau ditanam ke APK/BuildConfig.
+// Configure the Secrets Gradle Plugin to use .env and .env.example files
+// to match the convention used in Web projects.
+secrets {
+  propertiesFileName = ".env"
+  defaultPropertiesFileName = ".env.example"
+  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+}
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
@@ -145,11 +146,3 @@ dependencies {
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
-
-// DIAGNOSTIK SEMENTARA CI: nonaktifkan unit test untuk membedakan
-// kegagalan compile vs runtime tes. Hapus setelah penyebab ketemu.
-tasks.withType<Test>().configureEach { enabled = false }
-
-// DIAGNOSTIK SEMENTARA CI: nonaktifkan task lint untuk membedakan
-// kegagalan lint vs compile/assemble. Hapus setelah penyebab ketemu.
-tasks.matching { it.name.startsWith("lint") }.configureEach { enabled = false }
